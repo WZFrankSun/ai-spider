@@ -20,6 +20,7 @@ from app.monitoring.domain.models import (
     ProductScanStatus,
     Scan,
     ScanObservation,
+    new_alert_id,
 )
 
 
@@ -116,7 +117,7 @@ class ScanProduct:
         alert = await self.alerts.find_active_inventory_alert(product.id)
         if alert is None:
             alert = Alert(
-                id=f"alert-{product.id}",
+                id=new_alert_id(),
                 type=AlertType.PRODUCT_ADD_TO_CART_MISSING,
                 status=AlertStatus.OPEN,
                 product_id=product.id,

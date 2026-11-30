@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from app.monitoring.domain.models import Alert, Product, Scan, ScanObservation
+from app.monitoring.domain.models import Alert, AlertArchive, Product, Scan, ScanObservation
 
 
 ScanTarget = Product
@@ -134,4 +134,19 @@ class AlertRepository(Protocol):
         ...
 
     async def record_transition(self, alert: Alert, *, from_status: str | None, reason: str, operator: str) -> None:
+        ...
+
+    async def list_archivable(self, *, before: datetime) -> list[Alert]:
+        """查询更新时间早于截止时间的终结告警。"""
+        ...
+
+    async def archive(self, alerts: list[Alert], *, reason: str) -> int:
+        """把仍符合候选快照的告警移入归档，返回实际移动数量。"""
+        ...
+
+    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
+        ...
+
+    async def delete(self, alert_ids: list[str]) -> int:
+        """仅供纠正误操作，删除后不保留归档快照。"""
         ...

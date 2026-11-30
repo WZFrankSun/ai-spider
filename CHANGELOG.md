@@ -2,6 +2,8 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-11-30｜M2 新增告警归档仓储能力｜涉及告警领域模型、仓储端口、SQL 与内存仓储及两份仓储测试｜回填告警时间戳，支持查询待归档和已归档记录，事务内先写快照再移除主表行，跳过已变化的候选｜186 项测试全部通过；DE Live 健康与库存风险样例均符合预期，原开放告警累计 7→8；未执行生产归档。
+
 - 2026-11-30｜M1 新增告警归档表与迁移｜`app/monitoring/adapters/mysql/models.py`、`migrations/versions/005_alert_archives.py`、`tests/test_alert_archive_migration.py`｜记录完整告警快照，使用自增主键和非唯一原告警 ID 索引，支持降级｜183 项测试通过，隔离 SQLite 验证升降级与重复原 ID，MySQL 升降级 SQL 已离线核对；未执行生产迁移或 Live 验收。
 
 - 2026-11-27｜补充核心逻辑注释｜涉及 `app/monitoring/adapters/playwright_scanner.py`、`app/monitoring/application/real_observation.py`、`app/monitoring/application/phrase_matching.py`、`app/monitoring/adapters/ocr_tesseract.py`、`app/monitoring/adapters/roi.py`、`app/platforms/ecommerce/amazon.yaml`｜为弹窗点击与等待设置、DOM 与 OCR 双证据判定、词库归一化与匹配、ROI 裁剪、OCR 放大等核心逻辑补充中文注释，说明各段等待上限的取值依据、两段式配送弹窗的流程、多语言选择器的漏配后果，以及 dom_state 三态中 False 与 None 的安全性差异｜纯注释改动，261 行新增、0 行删除，去掉 docstring 后 AST 与改动前完全一致；182 项测试全部通过；未执行 Live 验收。

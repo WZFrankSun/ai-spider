@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+from copy import deepcopy
+from datetime import datetime, timezone
+
 from app.monitoring.application.ports import DuplicateProductError
-from app.monitoring.domain.models import Alert, AlertStatus, AlertType, Product, Scan
+from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, Scan
+
+
+_TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED, AlertStatus.DISMISSED)
 
 
 class MemoryProductRepository:
@@ -58,6 +64,7 @@ class MemoryScanRepository:
 class MemoryAlertRepository:
     def __init__(self):
         self._alerts: dict[str, Alert] = {}
+        self._archives: list[AlertArchive] = []
         self.transitions: list[dict] = []
 
     async def find_active_inventory_alert(self, product_id: str) -> Alert | None:
@@ -65,19 +72,60 @@ class MemoryAlertRepository:
             if (
                 alert.product_id == product_id
                 and alert.type == AlertType.PRODUCT_ADD_TO_CART_MISSING
-                and alert.status != AlertStatus.RESOLVED
+                and alert.status not in _TERMINAL_ALERT_STATUSES
             ):
-                return alert
+                return deepcopy(alert)
         return None
 
     async def save(self, alert: Alert) -> None:
-        self._alerts[alert.id] = alert
+        now = datetime.now(timezone.utc)
+        existing = self._alerts.get(alert.id)
+        alert.created_at = existing.created_at if existing else now
+        alert.updated_at = now
+        # 与 SQL 查询返回快照的行为一致，调用者未保存的修改不能改变仓储状态。
+        self._alerts[alert.id] = deepcopy(alert)
 
     async def get(self, alert_id: str) -> Alert | None:
-        return self._alerts.get(alert_id)
+        return deepcopy(self._alerts.get(alert_id))
 
     async def record_transition(self, alert, *, from_status, reason, operator):
         self.transitions.append({"alert_id": alert.id, "from_status": from_status, "to_status": alert.status.value, "reason": reason, "operator": operator})
 
     async def list_all(self) -> list[Alert]:
-        return list(self._alerts.values())
+        return deepcopy(list(self._alerts.values()))
+
+    async def list_archivable(self, *, before: datetime) -> list[Alert]:
+        before = before.replace(tzinfo=timezone.utc) if before.tzinfo is None else before
+        return deepcopy([
+            alert for alert in self._alerts.values()
+            if alert.status in _TERMINAL_ALERT_STATUSES
+            and alert.updated_at is not None and alert.updated_at < before
+        ])
+
+    async def archive(self, alerts: list[Alert], *, reason: str) -> int:
+        now = datetime.now(timezone.utc)
+        snapshots = []
+        for alert in {candidate.id: candidate for candidate in alerts}.values():
+            current = self._alerts.get(alert.id)
+            if (
+                current is None or current != alert or current.status not in _TERMINAL_ALERT_STATUSES
+                or current.created_at is None or current.updated_at is None
+            ):
+                continue
+            snapshots.append(AlertArchive(
+                id=len(self._archives) + len(snapshots) + 1, alert_id=current.id,
+                type=current.type, status=current.status, product_id=current.product_id,
+                failure_count=current.failure_count, operator_note=current.operator_note,
+                metadata=deepcopy(current.metadata), created_at=current.created_at,
+                updated_at=current.updated_at, archived_at=now, archive_reason=reason,
+            ))
+        self._archives.extend(snapshots)
+        for snapshot in snapshots:
+            del self._alerts[snapshot.alert_id]
+        return len(snapshots)
+
+    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
+        return deepcopy(self._archives[::-1][:max(0, limit)])
+
+    async def delete(self, alert_ids: list[str]) -> int:
+        return sum(self._alerts.pop(alert_id, None) is not None for alert_id in set(alert_ids))

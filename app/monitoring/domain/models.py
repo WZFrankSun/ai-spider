@@ -78,6 +78,8 @@ class Alert:
     failure_count: int = 1
     operator_note: str | None = None
     metadata: dict = field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     def apply_observation(self, observation: ScanObservation) -> "Alert":
         from .policies import can_resolve_alert
@@ -90,3 +92,19 @@ class Alert:
         elif observation.status == ProductScanStatus.TECHNICAL_FAILURE:
             self.status = AlertStatus.PENDING_VERIFICATION
         return self
+
+
+@dataclass
+class AlertArchive:
+    id: int
+    alert_id: str
+    type: AlertType
+    status: AlertStatus
+    product_id: str
+    failure_count: int
+    operator_note: str | None
+    metadata: dict
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime
+    archive_reason: str

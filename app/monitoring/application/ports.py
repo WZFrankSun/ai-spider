@@ -133,7 +133,10 @@ class AlertRepository(Protocol):
     async def list_all(self) -> list[Alert]:
         ...
 
-    async def record_transition(self, alert: Alert, *, from_status: str | None, reason: str, operator: str) -> None:
+    async def record_transition(
+        self, alert: Alert, *, from_status: str | None, reason: str, operator: str,
+        scan_id: str | None = None,
+    ) -> None:
         ...
 
     async def list_archivable(self, *, before: datetime) -> list[Alert]:

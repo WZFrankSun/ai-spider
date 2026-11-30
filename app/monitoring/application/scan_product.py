@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from time import time_ns
 
+from app.monitoring.application.alert_transitions import record_alert_transition
 from app.monitoring.application.ports import (
     AlertRepository,
     ProductRepository,
@@ -20,6 +21,7 @@ from app.monitoring.domain.models import (
     ProductScanStatus,
     Scan,
     ScanObservation,
+    new_alert_id,
 )
 
 
@@ -95,7 +97,7 @@ class ScanProduct:
                 product.status = observation.status
                 scan = _make_scan(product, observation)
                 await self.scans.add(scan)
-                alert = await self._apply_alert_policy(product, observation)
+                alert = await self._apply_alert_policy(product, observation, scan.id)
                 await self.products.save(product)
                 return ScanSummary(product=product, scan=scan, observation=observation, alert=alert)
             except (Exception, CancelledError):
@@ -109,14 +111,16 @@ class ScanProduct:
         self,
         product: Product,
         observation: ScanObservation,
+        scan_id: str,
     ) -> Alert | None:
         if observation.status != ProductScanStatus.INVENTORY_RISK:
             return None
 
         alert = await self.alerts.find_active_inventory_alert(product.id)
+        previous = alert.status if alert is not None else None
         if alert is None:
             alert = Alert(
-                id=f"alert-{product.id}",
+                id=new_alert_id(),
                 type=AlertType.PRODUCT_ADD_TO_CART_MISSING,
                 status=AlertStatus.OPEN,
                 product_id=product.id,
@@ -126,6 +130,11 @@ class ScanProduct:
             if alert.status == AlertStatus.PENDING_VERIFICATION:
                 alert.status = AlertStatus.REOPENED
         await self.alerts.save(alert)
+        await record_alert_transition(
+            self.alerts, alert, previous=previous,
+            reason="首次检测到无法加购" if previous is None else "持续异常累计",
+            operator="system", scan_id=scan_id,
+        )
         return alert
 
 

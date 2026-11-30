@@ -49,13 +49,14 @@ class MonitoringApiTests(unittest.TestCase):
         self.assertEqual(alerts[0]["failure_count"], 2)
 
     def test_technical_failure_does_not_close_inventory_alert(self):
-        self.client.post("/api/products/DE-001/scan")
+        scan = self.client.post("/api/products/DE-001/scan")
+        alert_id = scan.json()["alert"]["id"]
         self.client.post(
             "/api/products/DE-001/demo-result",
             json={"result": "technical_failure"},
         )
 
-        response = self.client.post("/api/alerts/alert-DE-001/verify")
+        response = self.client.post(f"/api/alerts/{alert_id}/verify")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "pending_verification")
@@ -87,7 +88,7 @@ class MonitoringApiTests(unittest.TestCase):
 
         container.scan_product.coordinator.acquire("DE-001")
 
-        response = client.post("/api/alerts/alert-DE-001/verify")
+        response = client.post(f"/api/alerts/{scan.json()['alert']['id']}/verify")
 
         self.assertEqual(response.status_code, 409)
 

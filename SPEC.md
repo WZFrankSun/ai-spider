@@ -522,7 +522,7 @@ open → acknowledged → pending_verification → resolved
 
 - 只有 `inventory_risk` 才触发告警逻辑，技术故障不创建也不关闭告警。
 - 已有活动告警 → `failure_count += 1`；若原状态是 `pending_verification` 则转 `reopened`。
-- 无活动告警 → 创建 `open` 告警，ID 为 `alert-{product_id}`（同一商品同时只有一个活动告警）。
+- 无活动告警 → 创建 `open` 告警，ID 为 `alert-{uuid4().hex[:12]}`。同一商品的不同缺货周期各有独立告警，同时仍只复用一条活动库存告警。
 
 `VerifyAlert.execute`：
 
@@ -530,6 +530,8 @@ open → acknowledged → pending_verification → resolved
 - 复查后：`healthy` 且满足 `can_resolve_alert` → `resolved`；`inventory_risk` → `reopened` 且 `failure_count += 1`；其他 → 保持 `pending_verification`。
 - 复查**不走重试包装**（`scan_with_retry`），直接调 `scanner.scan`。
 - 复查异常时商品置 `technical_failure`，告警保持 `pending_verification`。
+
+告警先保存状态，再记录状态变更流水。有触发扫描时关联扫描 ID。首次创建记录为无前置状态到 `open`。仅累加 `failure_count` 或复查技术故障后维持 `pending_verification` 时不新增流水。流水写入失败会记录日志，已保存的告警状态仍生效。
 
 ## 12. 重试策略
 
@@ -713,7 +715,7 @@ candidate.relative_to(root)   # 越界则 404
 - `Product`：`id`、`country`、`platform`、`sku`、`url`、`page_type`、`roi_profile_id`、`name`、`enabled`、`status`、`store_code`、`asin`、`added_by`。
 - `ScanObservation`：`status`、`ocr_text`、`matched_phrase`、`confidence`、`error_code`、`error_message`、`started_at`、`finished_at`、`full_screenshot_path`、`roi_screenshot_path`、`cookie_summary`。
 - `Scan`：`id`、`product_id`、`status`、`observation`、`started_at`、`finished_at`。
-- `Alert`：`id`、`type`、`status`、`product_id`、`failure_count`、`operator_note`、`metadata`；`apply_observation()` 实现状态机。
+- `Alert`：`id`（每个告警独立生成，格式为 `alert-` 加 12 位十六进制字符）、`type`、`status`、`product_id`、`failure_count`、`operator_note`、`metadata`；`apply_observation()` 实现状态机。
 
 **领域层不得导入** FastAPI、Playwright、SQLAlchemy、Tesseract、MySQL SDK。
 

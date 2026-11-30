@@ -3,6 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from uuid import uuid4
+
+
+def new_alert_id() -> str:
+    """让同一商品的不同缺货周期拥有独立告警。"""
+    return f"alert-{uuid4().hex[:12]}"
 
 
 class ProductScanStatus(str, Enum):

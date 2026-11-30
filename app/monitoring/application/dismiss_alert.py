@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from app.monitoring.application.alert_transitions import record_alert_transition
 from app.monitoring.application.ports import AlertRepository
 from app.monitoring.domain.models import AlertStatus
 
@@ -26,7 +27,7 @@ class DismissAlert:
             return alert
         if alert.status == AlertStatus.RESOLVED:
             raise ValueError("resolved alert cannot be dismissed")
-        previous = alert.status.value
+        previous = alert.status
         alert.status = AlertStatus.DISMISSED
         alert.metadata.update({
             "resolution_reason": request.reason,
@@ -35,9 +36,9 @@ class DismissAlert:
             "resolved_at": datetime.now(timezone.utc).isoformat(),
         })
         await self.alerts.save(alert)
-        await self.alerts.record_transition(
-            alert,
-            from_status=previous,
+        await record_alert_transition(
+            self.alerts, alert,
+            previous=previous,
             reason=f"{request.reason}: {request.note}".strip(": "),
             operator=request.operator,
         )

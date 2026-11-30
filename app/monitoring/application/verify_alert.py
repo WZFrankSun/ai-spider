@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from asyncio import CancelledError
 
+from app.monitoring.application.alert_transitions import record_alert_transition
 from app.monitoring.application.ports import (
     AlertRepository,
     ProductRepository,
@@ -37,23 +38,36 @@ class VerifyAlert:
             product = await self.products.get(alert.product_id)
             if product is None:
                 raise KeyError(f"unknown product: {alert.product_id}")
+            previous = alert.status
             alert.status = AlertStatus.PENDING_VERIFICATION
             await self.alerts.save(alert)
+            await record_alert_transition(
+                self.alerts, alert, previous=previous,
+                reason="运营已处理，等待复查", operator="local-operator",
+            )
             product.status = ProductScanStatus.SCANNING
             try:
                 await self.products.save(product)
                 observation = await self.scanner.scan(product)
                 product.status = observation.status
-                await self.scans.add(_make_scan(product, observation))
+                scan = _make_scan(product, observation)
+                await self.scans.add(scan)
                 if can_resolve_alert(alert, observation):
                     alert.status = AlertStatus.RESOLVED
+                    reason = "复查确认加购入口恢复"
                 elif observation.status == ProductScanStatus.INVENTORY_RISK:
                     alert.status = AlertStatus.REOPENED
                     alert.failure_count += 1
+                    reason = "复查仍未恢复"
                 else:
                     alert.status = AlertStatus.PENDING_VERIFICATION
+                    reason = "技术故障，无法判定"
                 await self.products.save(product)
                 await self.alerts.save(alert)
+                await record_alert_transition(
+                    self.alerts, alert, previous=AlertStatus.PENDING_VERIFICATION,
+                    reason=reason, operator="system", scan_id=scan.id,
+                )
                 return alert
             except (Exception, CancelledError):
                 product.status = ProductScanStatus.TECHNICAL_FAILURE

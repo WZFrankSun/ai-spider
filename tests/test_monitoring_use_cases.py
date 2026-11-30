@@ -111,22 +111,22 @@ class MonitoringUseCaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_healthy_verification_resolves_alert(self):
         _, _, alert_repo, scanner, scan_product, verify_alert = self.build()
-        await scan_product.execute("DE-001")
+        result = await scan_product.execute("DE-001")
         scanner.set_outcome("DE-001", ProductScanStatus.HEALTHY)
 
-        alert = await verify_alert.execute("alert-DE-001")
+        alert = await verify_alert.execute(result.alert.id)
 
         self.assertEqual(alert.status.value, "resolved")
 
     async def test_technical_failure_verification_keeps_alert_pending(self):
         _, _, alert_repo, scanner, scan_product, verify_alert = self.build()
-        await scan_product.execute("DE-001")
+        result = await scan_product.execute("DE-001")
         scanner.set_outcome("DE-001", ProductScanStatus.TECHNICAL_FAILURE)
 
-        alert = await verify_alert.execute("alert-DE-001")
+        alert = await verify_alert.execute(result.alert.id)
 
         self.assertEqual(alert.status.value, "pending_verification")
-        self.assertEqual((await alert_repo.get("alert-DE-001")).status.value, "pending_verification")
+        self.assertEqual((await alert_repo.get(result.alert.id)).status.value, "pending_verification")
 
     async def test_verification_is_rejected_while_scan_is_running(self):
         products = demo_products()
@@ -157,10 +157,10 @@ class MonitoringUseCaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_inventory_risk_verification_reopens_alert(self):
         _, _, alert_repo, scanner, scan_product, verify_alert = self.build()
-        await scan_product.execute("DE-001")
+        result = await scan_product.execute("DE-001")
         scanner.set_outcome("DE-001", ProductScanStatus.INVENTORY_RISK)
 
-        alert = await verify_alert.execute("alert-DE-001")
+        alert = await verify_alert.execute(result.alert.id)
 
         self.assertEqual(alert.status.value, "reopened")
 

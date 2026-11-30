@@ -211,13 +211,14 @@ class SqlAlchemyAlertRepository:
                 await session.delete(record)
         return len(records)
 
-    async def record_transition(self, alert, *, from_status, reason, operator) -> None:
+    async def record_transition(self, alert, *, from_status, reason, operator, scan_id=None) -> None:
         async with self.session_factory() as session:
             async with session.begin():
                 session.add(AlertTransitionModel(
                     alert_id=alert.id,
                     from_status=from_status,
                     to_status=alert.status.value,
+                    scan_id=scan_id,
                     reason=reason,
                     operator=operator,
                     created_at=datetime.now(timezone.utc),

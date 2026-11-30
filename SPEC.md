@@ -459,6 +459,8 @@ DEFAULT_SCALE = 3
 
 ## 10. ROI 配置
 
+保存的 ROI 与整页截图同属本轮证据。扫描判定完成后，两种截图按实际结果写入索引。
+
 `config/roi_profiles.json`，结构 `{ "profiles": [...] }`。`JsonRoiProfileLoader` 按 `id` 加载。
 
 当前 10 条 profile，9 个站点各一条，`selector` 统一为 `#rightCol`，`region` 为 `null`：
@@ -654,6 +656,8 @@ GET /api/scan-runs/{run_id}
 | POST | `/api/products/batch-delete` | 批量删除（仅 real 模式） |
 | GET | `/api/scans` | 巡检结果 |
 | GET | `/api/scans/{scan_id}/screenshots/{kind}` | 截图（`kind` ∈ `full` / `roi`） |
+| POST | `/api/artifacts/cleanup` | 按保留策略清理已索引证据，返回扫描数、删除数和 ID |
+| DELETE | `/api/artifacts/{artifact_id}` | 单张删除已索引证据并记录 `deleted_at` |
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/products/{product_id}/scan` | 执行一次扫描 |
 | POST | `/api/alerts/{alert_id}/verify` | 标记处理并复查 |
@@ -671,19 +675,19 @@ GET /api/scan-runs/{run_id}
 | 重复录入商品 | `409`（附带已有 `product_id`） |
 | 平台或站点暂未支持扫描 | `409` |
 | real 模式下调用商品管理接口 | `404` |
-| 截图不存在或路径越界 | `404` |
+| 截图不存在、未索引时请求删除、已删除时再次请求删除，或路径越界 | `404` |
 
 ### 15.3 截图访问安全
 
 `GET /api/scans/{scan_id}/screenshots/{kind}` 做路径校验：
 
 ```python
-root = (Path.cwd() / "output" / "artifacts").resolve()
+root = runtime_config.artifact_root.resolve()
 candidate = Path(raw_path).resolve()
 candidate.relative_to(root)   # 越界则 404
 ```
 
-只允许读取 `output/artifacts` 目录下的文件。
+只允许读取配置的 `artifact_root` 下的文件。删除以 `artifacts` 索引的相对路径为准，也限制在此目录内。历史扫描路径仍按原字段保存。
 
 ### 15.4 健康检查
 
@@ -702,7 +706,7 @@ candidate.relative_to(root)   # 越界则 404
 | `scan_runs` | 巡检结果，含 OCR 文本、错误码、截图路径、Cookie 摘要 |
 | `alerts` | 告警，含 `failure_count`、`operator_note`、`metadata_json` |
 | `alert_transitions` | 告警状态变更流水 |
-| `artifacts` | 证据索引，含 `artifact_type`、`deleted_at` |
+| `artifacts` | 证据索引，存相对路径、`artifact_type`、`scan_status`、`deleted_at`；`scan_status` 由 006 迁移新增 |
 | `roi_profiles` | ROI 配置 |
 | `phrase_sets` | 词库 |
 
@@ -723,13 +727,16 @@ candidate.relative_to(root)   # 越界则 404
 
 ### 17.1 图片保留
 
-`app/monitoring/application/artifact_retention.py` 的 `ArtifactRetentionService`（`unprocessed_days=3`）：
+`artifacts` 是证据索引，按 `artifact_root` 存相对路径。清理任务由 `MONITORING_ARTIFACT_CLEANUP_ENABLED` 独立控制，默认关闭；检查间隔由 `MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS` 配置，默认 3600 秒。
 
 | 记录类型 | 删除条件 |
 |---|---|
-| `healthy` | 属于「本轮已完成巡检」的健康证据集合 |
-| 已处理 | `resolved` 且在人工删除名单中 |
-| 未处理异常 | 创建时间距今 ≥ 3 天 |
+| `healthy` | 同一商品下一轮巡检已完成，清理时删除其较早的健康证据 |
+| `inventory_risk` / `technical_failure` | 达到 `MONITORING_ARTIFACT_RETENTION_DAYS`（默认 3 天），且商品没有活动告警 |
+
+页面支持手动删除单张已入索引的证据，确认后调用 `DELETE /api/artifacts/{artifact_id}`。删除文件后保留索引并记录 `deleted_at`，原截图接口返回 404。
+
+历史未索引 PNG 不参与定时清理。一次性命令 `python -m app.monitoring.entrypoints.purge_legacy_artifacts` 默认 dry-run，按文件修改时间报告超期文件数和字节数。实际删除须显式传 `--execute`。
 
 删除图片**不删除**告警与巡检的结构化记录。
 

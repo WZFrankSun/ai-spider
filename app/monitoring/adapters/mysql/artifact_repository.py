@@ -36,6 +36,14 @@ class SqlAlchemyArtifactRepository:
     async def list_for_product(self, product_id: str) -> list[ArtifactRecord]:
         return await self._list(ArtifactModel.product_id == product_id)
 
+    async def get(self, artifact_id: str) -> ArtifactRecord | None:
+        async with self.session_factory() as session:
+            record = await session.get(ArtifactModel, artifact_id)
+            return _to_record(record) if record is not None and record.id == artifact_id else None
+
+    async def list_all(self) -> list[ArtifactRecord]:
+        return await self._list()
+
     async def list_active(self) -> list[ArtifactRecord]:
         return await self._list(ArtifactModel.deleted_at.is_(None))
 

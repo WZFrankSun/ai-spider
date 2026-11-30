@@ -77,6 +77,16 @@ class ArtifactCleanup:
                 for product_id in locked:
                     self.coordinator.release(product_id)
 
+    async def delete_one(self, artifact_id: str) -> bool:
+        # 与自动清理共用同一把锁，避免两个删除请求重复更新审计时间。
+        async with self._lock:
+            record = await self.artifacts.get(artifact_id)
+            if record is None or record.deleted_at is not None:
+                return False
+            await self.store.delete(record.path)
+            await self.artifacts.mark_deleted(record.artifact_id, datetime.now(timezone.utc))
+            return True
+
 
 async def run_artifact_cleanup_forever(
     cleanup: ArtifactCleanup, *, interval_seconds: float = 3600, stop_event: asyncio.Event | None = None,

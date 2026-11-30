@@ -308,12 +308,38 @@
       const phrase = scan.matched_phrase ? `<div>匹配词：${esc(scan.matched_phrase)}</div>` : '';
       const text = scan.ocr_text && scan.ocr_text !== scan.matched_phrase
         ? `<details><summary>OCR 原文</summary>${esc(scan.ocr_text)}</details>` : '';
-      const full = scan.screenshots?.full_url
-        ? `<a href="${esc(scan.screenshots.full_url)}" target="_blank" rel="noreferrer">查看页面截图</a>` : '';
-      const roi = scan.screenshots?.roi_url
-        ? `<a href="${esc(scan.screenshots.roi_url)}" target="_blank" rel="noreferrer">查看 ROI</a>` : '';
+      const screenshots = scan.screenshots || {};
+      const evidenceLink = (kind, label, deleteLabel) => {
+        const url = screenshots[kind + '_url'];
+        if (!url) return '';
+        const id = screenshots[kind + '_artifact_id'];
+        const button = id ? ` <button type="button" data-delete-artifact="${esc(id)}" data-operation="delete-artifact:${esc(id)}" aria-label="${deleteLabel}">删除</button>` : '';
+        return `<a href="${esc(url)}" target="_blank" rel="noreferrer">${label}</a>${button}`;
+      };
+      const full = evidenceLink('full', '查看页面截图', '删除页面截图');
+      const roi = evidenceLink('roi', '查看 ROI', '删除 ROI');
       return `${phrase}${text}<div>${[full, roi].filter(Boolean).join(' · ') || '<span class="muted">暂无截图</span>'}</div>`;
     }
+
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('[data-delete-artifact]');
+      if (!button || !window.confirm('删除后该证据图片不可恢复，确认删除？')) return;
+      const key = button.dataset.operation;
+      if (!beginOperation(key, button, '删除中…')) return;
+      try {
+        await json(`/api/artifacts/${encodeURIComponent(button.dataset.deleteArtifact)}`, { method: 'DELETE' });
+        showToast('证据图片已删除', 'success');
+        try {
+          await render();
+        } catch {
+          showToast('图片已删除，列表刷新失败，请刷新页面', 'warning');
+        }
+      } catch (error) {
+        showToast(`删除失败：${errorMessage(error)}`, 'error');
+      } finally {
+        endOperation(key, button, '删除');
+      }
+    });
 
     function renderHistory() {
       const section = document.querySelector('#sku-history');

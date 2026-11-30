@@ -116,6 +116,8 @@ class MonitoringPageTests(unittest.TestCase):
             'id="toast-region"',
             "aria-live",
             "data-operation",
+            "data-delete-artifact",
+            "删除后该证据图片不可恢复",
             "data-last-scan",
             "data-scan-duration",
             "AbortController",

@@ -33,6 +33,12 @@ class MemoryArtifactRepository:
     async def list_for_product(self, product_id: str) -> list[ArtifactRecord]:
         return [record for record in self._records.values() if record.product_id == product_id]
 
+    async def get(self, artifact_id: str) -> ArtifactRecord | None:
+        return self._records.get(artifact_id)
+
+    async def list_all(self) -> list[ArtifactRecord]:
+        return list(self._records.values())
+
     async def mark_deleted(self, artifact_id: str, deleted_at: datetime) -> None:
         if artifact_id in self._records:
             self._records[artifact_id] = replace(self._records[artifact_id], deleted_at=deleted_at)

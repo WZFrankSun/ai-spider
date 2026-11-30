@@ -34,9 +34,15 @@ class LocalArtifactStore:
 
     async def delete(self, artifact_id: str) -> None:
         relative = Path(artifact_id)
-        path = (self.root / relative).resolve()
-        self._ensure_inside_root(path)
-        if path.exists() and path.is_file():
+        if relative.anchor or ".." in relative.parts or any(":" in part for part in relative.parts):
+            raise ValueError("invalid relative artifact path")
+        path = self.root / relative
+        resolved = path.resolve()
+        self._ensure_inside_root(resolved)
+        # 避免通过链接删除另一个证据文件，也避免把目录当作证据。
+        if resolved != path or path.is_dir():
+            raise ValueError("invalid artifact file")
+        if path.is_file():
             path.unlink()
 
     def _ensure_inside_root(self, path: Path) -> None:

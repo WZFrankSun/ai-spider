@@ -39,6 +39,10 @@ class SqlAlchemyArtifactRepository:
     async def list_active(self) -> list[ArtifactRecord]:
         return await self._list(ArtifactModel.deleted_at.is_(None))
 
+    async def list_indexed_paths(self) -> set[str]:
+        async with self.session_factory() as session:
+            return set(await session.scalars(select(ArtifactModel.path)))
+
     async def list_healthy_before(self, product_id: str, *, before: datetime) -> list[ArtifactRecord]:
         return await self._list(
             ArtifactModel.deleted_at.is_(None), ArtifactModel.product_id == product_id,

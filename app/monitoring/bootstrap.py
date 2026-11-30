@@ -27,6 +27,7 @@ from app.monitoring.adapters.mysql.repositories import (
     SqlAlchemyScanRepository,
 )
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
+from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.phrase_matching import JsonPhraseSetLoader
 from app.monitoring.application.real_observation import RealObservationFactory
 from app.monitoring.entrypoints.service import monitoring_lifespan
@@ -101,6 +102,12 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
     container.catalog_products = catalog_products
     if config.database_url:
         container.database_engine = engine
+    if artifacts is not None:
+        container.artifact_cleanup = ArtifactCleanup(
+            artifacts, alerts, artifact_store, scans=scans,
+            retention_days=config.artifact_retention_days,
+            coordinator=container.scan_product.coordinator,
+        )
     return container
 
 

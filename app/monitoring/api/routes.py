@@ -18,6 +18,7 @@ from app.monitoring.adapters.memory_repositories import (
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
 from app.monitoring.application.archive_alerts import ArchiveAlerts
+from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.dismiss_alert import DismissAlert, DismissRequest
 from app.monitoring.application.verify_alert import VerifyAlert
 from app.monitoring.domain.models import (
@@ -47,6 +48,7 @@ class MonitoringContainer:
     mode: str = "demo"
     scheduler_enabled: bool = False
     scheduler_running: bool = False
+    artifact_cleanup: ArtifactCleanup | None = None
 
     @classmethod
     def demo(cls) -> "MonitoringContainer":
@@ -197,6 +199,17 @@ def create_monitoring_app(
     @app.get("/api/scans")
     async def scans() -> list[dict]:
         return [_scan_json(scan) for scan in await state.scans.list_all()]
+
+    @app.post("/api/artifacts/cleanup")
+    async def cleanup_artifacts() -> dict:
+        if state.artifact_cleanup is None:
+            raise HTTPException(status_code=404, detail="artifact cleanup unavailable")
+        result = await state.artifact_cleanup.execute()
+        return {
+            "deleted_count": result.deleted_count,
+            "deleted_ids": result.deleted_ids,
+            "scanned_count": result.scanned_count,
+        }
 
     @app.get("/api/scans/{scan_id}/screenshots/{kind}")
     async def scan_screenshot(scan_id: str, kind: str):

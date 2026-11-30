@@ -6,8 +6,8 @@ from app.monitoring.application.artifact_retention import ArtifactRetentionServi
 from app.monitoring.application.ports import ArtifactRecord
 
 
-def artifact(artifact_id, status, created_at):
-    return ArtifactRecord(artifact_id, "product-1", "DE", "amazon", "SKU", "full",
+def artifact(artifact_id, status, created_at, *, product_id="product-1"):
+    return ArtifactRecord(artifact_id, product_id, "DE", "amazon", "SKU", "full",
                           artifact_id, created_at, scan_status=status)
 
 

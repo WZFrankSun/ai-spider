@@ -72,6 +72,23 @@ class AlertModel(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class AlertArchiveModel(Base):
+    __tablename__ = "alert_archives"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    alert_id: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    product_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    failure_count: Mapped[int] = mapped_column(default=1, nullable=False)
+    operator_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archive_reason: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
 class AlertTransitionModel(Base):
     __tablename__ = "alert_transitions"
 

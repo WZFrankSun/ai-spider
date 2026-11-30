@@ -13,19 +13,23 @@ class SqlAlchemyArtifactRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
         self.session_factory = session_factory
 
-    async def add(self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef) -> None:
-        async with self.session_factory() as session:
-            async with session.begin():
+    async def add(
+        self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef, *, scan_status: str = "",
+    ) -> None:
+        await self.add_many([ArtifactRecord(
+            artifact_id=ref.artifact_id, product_id=product_id, country=metadata.country,
+            platform=metadata.platform, sku=metadata.sku, artifact_type=metadata.artifact_type,
+            path=ref.path, created_at=metadata.captured_at, scan_status=scan_status,
+        )])
+
+    async def add_many(self, records: list[ArtifactRecord]) -> None:
+        async with self.session_factory() as session, session.begin():
+            for record in records:
                 await session.merge(
                     ArtifactModel(
-                        id=ref.artifact_id,
-                        product_id=product_id,
-                        country=metadata.country,
-                        platform=metadata.platform,
-                        sku=metadata.sku,
-                        artifact_type=metadata.artifact_type,
-                        path=ref.path,
-                        created_at=metadata.captured_at,
+                        id=record.artifact_id, product_id=record.product_id, country=record.country,
+                        platform=record.platform, sku=record.sku, artifact_type=record.artifact_type,
+                        path=record.path, created_at=record.created_at, scan_status=record.scan_status,
                     )
                 )
 
@@ -57,4 +61,5 @@ def _to_record(item: ArtifactModel) -> ArtifactRecord:
         path=item.path,
         created_at=item.created_at,
         deleted_at=item.deleted_at,
+        scan_status=item.scan_status,
     )

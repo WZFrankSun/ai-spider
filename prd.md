@@ -230,6 +230,7 @@ open → acknowledged → pending_verification → resolved
 - 有效健康复查进入 `resolved`；复查仍为库存风险进入 `reopened`。
 - 技术故障复查保持 `pending_verification`，不得进入 `resolved`。
 - 已恢复后再次发生异常时创建新的活动告警，保留历史关联。
+- 告警创建和实际状态变更记录流水，保留每条告警的变更过程。仅累计失败次数或保持原状态时不新增流水。
 
 ### 6.8 修复验证流程
 

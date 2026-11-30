@@ -2,6 +2,8 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-11-30｜M3 新增告警归档领域规则和用例｜`domain/policies.py`、`application/archive_alerts.py` 及两份测试｜终结告警严格超过保留期才可归档，逐条核对实际移动的 ID｜190 项测试全部通过；Live 随 M5 最终版本统一验收。
+
 - 2026-11-30｜M2 新增告警归档仓储能力｜涉及告警领域模型、仓储端口、SQL 与内存仓储及两份仓储测试｜回填告警时间戳，支持查询待归档和已归档记录，事务内先写快照再移除主表行，跳过已变化的候选｜186 项测试全部通过；DE Live 健康与库存风险样例均符合预期，原开放告警累计 7→8；未执行生产归档。
 
 - 2026-11-30｜M1 新增告警归档表与迁移｜`app/monitoring/adapters/mysql/models.py`、`migrations/versions/005_alert_archives.py`、`tests/test_alert_archive_migration.py`｜记录完整告警快照，使用自增主键和非唯一原告警 ID 索引，支持降级｜183 项测试通过，隔离 SQLite 验证升降级与重复原 ID，MySQL 升降级 SQL 已离线核对；未执行生产迁移或 Live 验收。

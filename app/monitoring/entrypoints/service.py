@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import AsyncIterator
 
 from app.monitoring.application.archive_alerts import ArchiveAlerts, run_archive_forever
+from app.monitoring.application.artifact_cleanup import run_artifact_cleanup_forever
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.adapters.mysql.health import check_database
 from app.monitoring.entrypoints.hourly_scan import run_forever
@@ -19,6 +20,7 @@ class RuntimeHandles:
     browser_manager: object | None
     scheduler_enabled: bool
     archive_task: asyncio.Task | None = None
+    artifact_cleanup_task: asyncio.Task | None = None
 
 
 async def start_monitoring_runtime(
@@ -72,11 +74,21 @@ async def start_monitoring_runtime(
             interval_seconds=config.archive_interval_seconds,
             stop_event=stop_event,
         ))
-    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled, archive_task)
+    cleanup_task = None
+    cleanup = getattr(container, "artifact_cleanup", None)
+    if config.artifact_cleanup_enabled and cleanup is not None:
+        cleanup_task = asyncio.create_task(run_artifact_cleanup_forever(
+            cleanup, interval_seconds=config.artifact_cleanup_interval_seconds, stop_event=stop_event,
+        ))
+    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled, archive_task, cleanup_task)
 
 
 async def stop_monitoring_runtime(handles: RuntimeHandles) -> None:
     handles.stop_event.set()
+    if handles.artifact_cleanup_task is not None:
+        handles.artifact_cleanup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await handles.artifact_cleanup_task
     if handles.archive_task is not None:
         handles.archive_task.cancel()
         with suppress(asyncio.CancelledError):

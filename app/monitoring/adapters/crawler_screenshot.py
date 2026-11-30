@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Awaitable, Callable, Protocol
 
 from app.monitoring.adapters.roi import RoiCropper
-from app.monitoring.application.ports import ArtifactMetadata, ArtifactStore
+from app.monitoring.application.artifact_indexing import ScanEvidence
+from app.monitoring.application.ports import ArtifactRepository, ArtifactStore
 from app.monitoring.domain.models import Product, ProductScanStatus, ScanObservation
 
 
@@ -107,14 +108,22 @@ class CrawlerScreenshotScanner:
         *,
         artifact_store: ArtifactStore | None = None,
         roi_cropper: RoiCropper | None = None,
+        artifact_repository: ArtifactRepository | None = None,
     ):
         self.source = source
         self.roi_profile_loader = roi_profile_loader
         self.observation_factory = observation_factory
         self.artifact_store = artifact_store
+        self.artifact_repository = artifact_repository
         self.roi_cropper = roi_cropper or RoiCropper()
 
     async def scan(self, product: Product) -> ScanObservation:
+        evidence = ScanEvidence(product, self.artifact_store)
+        observation = await self._scan(product, evidence)
+        await evidence.index(self.artifact_repository, observation.status)
+        return observation
+
+    async def _scan(self, product: Product, evidence: ScanEvidence) -> ScanObservation:
         started_at = datetime.now(timezone.utc)
         full_path: str | None = None
         roi_path: str | None = None
@@ -134,27 +143,8 @@ class CrawlerScreenshotScanner:
 
         if self.artifact_store is not None:
             try:
-                full_ref = await self.artifact_store.save(
-                    screenshot,
-                    ArtifactMetadata(
-                        country=product.country,
-                        platform=product.platform,
-                        sku=product.sku,
-                        artifact_type="full",
-                        captured_at=started_at,
-                    ),
-                )
-                roi_ref = await self.artifact_store.save(
-                    roi,
-                    ArtifactMetadata(
-                        country=product.country,
-                        platform=product.platform,
-                        sku=product.sku,
-                        artifact_type="roi",
-                        captured_at=started_at,
-                    ),
-                )
-                full_path, roi_path = full_ref.path, roi_ref.path
+                full_path = await evidence.save(screenshot, started_at, "full")
+                roi_path = await evidence.save(roi, started_at, "roi")
             except Exception as exc:
                 return _failure("ARTIFACT_SAVE_FAILED", str(exc), started_at, full_path)
 

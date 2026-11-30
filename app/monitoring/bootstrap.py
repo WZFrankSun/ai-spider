@@ -20,12 +20,14 @@ from app.monitoring.adapters.playwright_scanner import PlaywrightScanner
 from app.monitoring.adapters.product_catalog import JsonProductCatalogLoader
 from app.monitoring.adapters.roi import JsonRoiProfileLoader
 from app.monitoring.adapters.mysql.engine import create_session_factory, create_sqlalchemy_engine
+from app.monitoring.adapters.mysql.artifact_repository import SqlAlchemyArtifactRepository
 from app.monitoring.adapters.mysql.repositories import (
     SqlAlchemyAlertRepository,
     SqlAlchemyProductRepository,
     SqlAlchemyScanRepository,
 )
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
+from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.phrase_matching import JsonPhraseSetLoader
 from app.monitoring.application.real_observation import RealObservationFactory
 from app.monitoring.entrypoints.service import monitoring_lifespan
@@ -45,12 +47,14 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
         raise RuntimeError("real monitoring preflight failed: " + "; ".join(errors))
 
     catalog_products = JsonProductCatalogLoader().load(config.catalog_path)
+    artifacts = None
     if config.database_url:
         engine = create_sqlalchemy_engine(config.database_url)
         sessions = create_session_factory(engine)
         products = SqlAlchemyProductRepository(sessions)
         scans = SqlAlchemyScanRepository(sessions)
         alerts = SqlAlchemyAlertRepository(sessions)
+        artifacts = SqlAlchemyArtifactRepository(sessions)
     else:
         products = MemoryProductRepository(catalog_products)
         scans = MemoryScanRepository()
@@ -77,11 +81,13 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
             roi_profile_loader=roi_loader,
             observation_factory=observation_factory,
             artifact_store=artifact_store,
+            artifact_repository=artifacts,
         )
     else:
         scanner = PlaywrightScanner(
             observation_factory=observation_factory,
             artifact_store=artifact_store,
+            artifact_repository=artifacts,
             roi_profile_loader=roi_loader,
             timeout_ms=int(config.scan_timeout_seconds * 1000),
         )
@@ -96,6 +102,12 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
     container.catalog_products = catalog_products
     if config.database_url:
         container.database_engine = engine
+    if artifacts is not None:
+        container.artifact_cleanup = ArtifactCleanup(
+            artifacts, alerts, artifact_store, scans=scans,
+            retention_days=config.artifact_retention_days,
+            coordinator=container.scan_product.coordinator,
+        )
     return container
 
 

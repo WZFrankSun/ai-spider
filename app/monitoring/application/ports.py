@@ -37,6 +37,7 @@ class ArtifactRecord:
     path: str
     created_at: datetime
     deleted_at: datetime | None = None
+    scan_status: str = ""
 
 
 class ArtifactStore(Protocol):
@@ -48,13 +49,33 @@ class ArtifactStore(Protocol):
 
 
 class ArtifactRepository(Protocol):
-    async def add(self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef) -> None:
+    async def add(
+        self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef, *, scan_status: str = "",
+    ) -> None:
+        ...
+
+    async def add_many(self, records: list[ArtifactRecord]) -> None:
         ...
 
     async def list_for_product(self, product_id: str) -> list[ArtifactRecord]:
         ...
 
+    async def get(self, artifact_id: str) -> ArtifactRecord | None:
+        ...
+
+    async def list_all(self) -> list[ArtifactRecord]:
+        ...
+
     async def mark_deleted(self, artifact_id: str, deleted_at: datetime) -> None:
+        ...
+
+    async def list_active(self) -> list[ArtifactRecord]:
+        ...
+
+    async def list_healthy_before(self, product_id: str, *, before: datetime) -> list[ArtifactRecord]:
+        ...
+
+    async def list_by_scan_status(self, scan_status: str) -> list[ArtifactRecord]:
         ...
 
 

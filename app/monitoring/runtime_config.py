@@ -34,6 +34,9 @@ class MonitoringRuntimeConfig:
     archive_enabled: bool = False
     archive_interval_seconds: int = 3600
     alert_retention_hours: int = 12
+    artifact_cleanup_enabled: bool = False
+    artifact_cleanup_interval_seconds: int = 3600
+    artifact_retention_days: int = 3
 
 
 def load_monitoring_config(
@@ -87,6 +90,9 @@ def load_monitoring_config(
         archive_enabled=_as_bool(values.get("MONITORING_ARCHIVE_ENABLED", "false")),
         archive_interval_seconds=_positive_int(values, "MONITORING_ARCHIVE_INTERVAL_SECONDS", 3600),
         alert_retention_hours=_positive_int(values, "MONITORING_ALERT_RETENTION_HOURS", 12),
+        artifact_cleanup_enabled=_as_bool(values.get("MONITORING_ARTIFACT_CLEANUP_ENABLED", "false")),
+        artifact_cleanup_interval_seconds=_positive_int(values, "MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS", 3600),
+        artifact_retention_days=_positive_int(values, "MONITORING_ARTIFACT_RETENTION_DAYS", 3),
     )
 
 

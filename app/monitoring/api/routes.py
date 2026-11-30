@@ -18,6 +18,7 @@ from app.monitoring.adapters.memory_repositories import (
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
 from app.monitoring.application.archive_alerts import ArchiveAlerts
+from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.dismiss_alert import DismissAlert, DismissRequest
 from app.monitoring.application.verify_alert import VerifyAlert
 from app.monitoring.domain.models import (
@@ -47,6 +48,7 @@ class MonitoringContainer:
     mode: str = "demo"
     scheduler_enabled: bool = False
     scheduler_running: bool = False
+    artifact_cleanup: ArtifactCleanup | None = None
 
     @classmethod
     def demo(cls) -> "MonitoringContainer":
@@ -196,7 +198,44 @@ def create_monitoring_app(
 
     @app.get("/api/scans")
     async def scans() -> list[dict]:
-        return [_scan_json(scan) for scan in await state.scans.list_all()]
+        rows = [_scan_json(scan) for scan in await state.scans.list_all()]
+        if state.artifact_cleanup is not None:
+            root = runtime_config.artifact_root.resolve()
+            indexed = {
+                root / record.path: record
+                for record in await state.artifact_cleanup.artifacts.list_all()
+            }
+            for row in rows:
+                for kind in ("full", "roi"):
+                    raw_path = row[f"{kind}_screenshot_path"]
+                    record = indexed.get(Path(raw_path).resolve()) if raw_path else None
+                    if record is not None and record.deleted_at is not None:
+                        row["screenshots"][f"{kind}_url"] = None
+                    elif record is not None:
+                        row["screenshots"][f"{kind}_artifact_id"] = record.artifact_id
+        return rows
+
+    @app.post("/api/artifacts/cleanup")
+    async def cleanup_artifacts() -> dict:
+        if state.artifact_cleanup is None:
+            raise HTTPException(status_code=404, detail="artifact cleanup unavailable")
+        result = await state.artifact_cleanup.execute()
+        return {
+            "deleted_count": result.deleted_count,
+            "deleted_ids": result.deleted_ids,
+            "scanned_count": result.scanned_count,
+        }
+
+    @app.delete("/api/artifacts/{artifact_id:path}")
+    async def delete_artifact(artifact_id: str) -> dict:
+        try:
+            if state.artifact_cleanup is not None and await state.artifact_cleanup.delete_one(artifact_id):
+                return {"artifact_id": artifact_id, "deleted": True}
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail="证据图片不可删除") from error
+        except OSError as error:
+            raise HTTPException(status_code=500, detail="证据文件删除失败") from error
+        raise HTTPException(status_code=404, detail="证据图片不存在或已删除")
 
     @app.get("/api/scans/{scan_id}/screenshots/{kind}")
     async def scan_screenshot(scan_id: str, kind: str):
@@ -208,7 +247,7 @@ def create_monitoring_app(
         raw_path = scan.observation.full_screenshot_path if kind == "full" else scan.observation.roi_screenshot_path
         if not raw_path:
             raise HTTPException(status_code=404, detail="screenshot unavailable")
-        root = (Path.cwd() / "output" / "artifacts").resolve()
+        root = runtime_config.artifact_root.resolve()
         candidate = Path(raw_path).resolve()
         try:
             candidate.relative_to(root)

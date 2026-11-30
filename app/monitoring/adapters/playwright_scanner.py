@@ -15,7 +15,8 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from app.browser.browser_manager import BrowserManager
 from app.monitoring.adapters.roi import RoiCropper, RoiError, has_image_content
 from app.monitoring.adapters.ocr_tesseract import OcrError
-from app.monitoring.application.ports import ArtifactMetadata, ArtifactStore
+from app.monitoring.application.artifact_indexing import ScanEvidence
+from app.monitoring.application.ports import ArtifactRepository, ArtifactStore
 from app.monitoring.application.real_observation import RealObservationFactory, find_usable_add_to_cart_button
 from app.monitoring.config.markets import AMAZON_LOCALES, resolve_target_postal_code
 from app.monitoring.config.postal_codes import postal_matches, postal_values_equal
@@ -71,6 +72,7 @@ class PlaywrightScanner:
         timeout_ms: int = 30_000,
         delivery_diagnostic_root: str | Path = "output/delivery-diagnostics",
         delivery_timeout_ms: int = 20_000,
+        artifact_repository: ArtifactRepository | None = None,
     ):
         """扫描器。
 
@@ -86,6 +88,7 @@ class PlaywrightScanner:
         self.platform_registry = platform_registry
         self.observation_factory = observation_factory
         self.artifact_store = artifact_store
+        self.artifact_repository = artifact_repository
         self.roi_profile_loader = roi_profile_loader
         self.roi_cropper = roi_cropper or RoiCropper()
         self.timeout_ms = timeout_ms
@@ -107,7 +110,9 @@ class PlaywrightScanner:
         """
         # 并发扫描共用扫描器实例，诊断随单次调用传递，避免混入其他商品的记录。
         cookie_diagnostics: list[tuple[bool, str]] = []
-        observation = await self._scan(product, cookie_diagnostics)
+        evidence = ScanEvidence(product, self.artifact_store)
+        observation = await self._scan(product, cookie_diagnostics, evidence)
+        await evidence.index(self.artifact_repository, observation.status)
         if any(abnormal for abnormal, _ in cookie_diagnostics):
             diagnostics = "；".join(message for _, message in cookie_diagnostics)
             if observation.status == ProductScanStatus.TECHNICAL_FAILURE:
@@ -117,7 +122,9 @@ class PlaywrightScanner:
             observation.error_message = "；".join(part for part in parts if part)
         return observation
 
-    async def _scan(self, product: Product, cookie_diagnostics: list[tuple[bool, str]]) -> ScanObservation:
+    async def _scan(
+        self, product: Product, cookie_diagnostics: list[tuple[bool, str]], saved_evidence: ScanEvidence,
+    ) -> ScanObservation:
         """执行一次完整扫描。
 
         流程：
@@ -221,7 +228,7 @@ class PlaywrightScanner:
                         await self._reject_optional_cookies(page, reject_selector, "首次访问")
                     )
             except Exception as exc:
-                evidence = await self._capture_ready_failure(page, product, started_at)
+                evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                 return self._failure(
                     ScanErrorCode.READY_SELECTOR_FAILED,
                     f"{stage} failed: {exc}",
@@ -246,7 +253,7 @@ class PlaywrightScanner:
                         timeout=min(self.timeout_ms, 10_000),
                     )
                 except (PlaywrightTimeoutError, TimeoutError) as exc:
-                    evidence = await self._capture_ready_failure(page, product, started_at)
+                    evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                     return self._failure(
                         ScanErrorCode.READY_SELECTOR_MISSING,
                         f"required selector not found: {selector}; {exc}",
@@ -266,7 +273,7 @@ class PlaywrightScanner:
                         await self._reject_optional_cookies(page, reject_selector, "商品页就绪后")
                     )
             except Exception as exc:
-                evidence = await self._capture_ready_failure(page, product, started_at)
+                evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                 return self._failure(
                     ScanErrorCode.READY_SELECTOR_FAILED,
                     f"reject optional cookies on product page failed: {exc}",
@@ -301,7 +308,7 @@ class PlaywrightScanner:
                             timeout=min(self.timeout_ms, 5_000),
                         )
                     await self._close_delivery_dialog(page)
-                    evidence = await self._capture_ready_failure(page, product, started_at)
+                    evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                     return self._failure(
                         ScanErrorCode.DELIVERY_REGION_UNVERIFIED, delivery_error, started_at,
                         full_screenshot_path=evidence,
@@ -319,7 +326,7 @@ class PlaywrightScanner:
                                 selector, state="visible", timeout=min(self.timeout_ms, 10_000)
                             )
                     except (PlaywrightTimeoutError, TimeoutError) as exc:
-                        evidence = await self._capture_ready_failure(page, product, started_at)
+                        evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                         return self._failure(
                             ScanErrorCode.READY_SELECTOR_MISSING,
                             f"product page not ready before evidence capture: {exc}",
@@ -358,9 +365,9 @@ class PlaywrightScanner:
             roi_artifact_path = None
             if self.artifact_store is not None:
                 try:
-                    full_artifact_path = await self._save_evidence(screenshot, product, started_at, "full")
+                    full_artifact_path = await saved_evidence.save(screenshot, started_at, "full")
                     if observation_image is not None:
-                        roi_artifact_path = await self._save_evidence(observation_image, product, started_at, "roi")
+                        roi_artifact_path = await saved_evidence.save(observation_image, started_at, "roi")
                 except Exception as exc:
                     return self._failure(
                         ScanErrorCode.ARTIFACT_SAVE_FAILED, str(exc), started_at,
@@ -432,13 +439,6 @@ class PlaywrightScanner:
                     except Exception:
                         # A cleanup error must not hide the scan observation.
                         pass
-
-    async def _save_evidence(self, image, product, started_at, kind):
-        reference = await self.artifact_store.save(image, ArtifactMetadata(
-            country=product.country, platform=product.platform, sku=product.sku,
-            artifact_type=kind, captured_at=started_at,
-        ))
-        return reference.path
 
     async def _crop_product_roi(self, product, page, screenshot, profile, *, dom_evidence=None):
         """裁出送入 OCR 的加购区域。
@@ -543,22 +543,12 @@ class PlaywrightScanner:
             await page.wait_for_load_state("domcontentloaded", timeout=min(self.timeout_ms, 5_000))
             await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
 
-    async def _capture_ready_failure(self, page, product: Product, started_at: datetime) -> str | None:
+    async def _capture_ready_failure(self, page, evidence: ScanEvidence, started_at: datetime) -> str | None:
         if self.artifact_store is None:
             return None
         try:
             screenshot = await page.screenshot(timeout=3_000)
-            ref = await self.artifact_store.save(
-                screenshot,
-                ArtifactMetadata(
-                    country=product.country,
-                    platform=product.platform,
-                    sku=product.sku,
-                    artifact_type="full",
-                    captured_at=started_at,
-                ),
-            )
-            return ref.path
+            return await evidence.save(screenshot, started_at, "full")
         except Exception:
             # Screenshot failure must not mask the original page validation error.
             return None

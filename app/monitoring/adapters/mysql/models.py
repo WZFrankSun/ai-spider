@@ -114,6 +114,7 @@ class ArtifactModel(Base):
     path: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_status: Mapped[str] = mapped_column(String(40), nullable=False, server_default="")
 
 
 class RoiProfileModel(Base):

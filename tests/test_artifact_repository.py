@@ -36,10 +36,11 @@ class ArtifactRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
         ref = ArtifactRef("artifact-1", "/tmp/roi.png")
 
-        await repository.add("DE-001", metadata, ref)
+        await repository.add("DE-001", metadata, ref, scan_status="healthy")
         records = await repository.list_for_product("DE-001")
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].path, "/tmp/roi.png")
+        self.assertEqual(records[0].scan_status, "healthy")
 
         await repository.mark_deleted("artifact-1", datetime.now(timezone.utc))
         records = await repository.list_for_product("DE-001")

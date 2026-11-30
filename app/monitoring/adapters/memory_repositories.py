@@ -88,8 +88,11 @@ class MemoryAlertRepository:
     async def get(self, alert_id: str) -> Alert | None:
         return deepcopy(self._alerts.get(alert_id))
 
-    async def record_transition(self, alert, *, from_status, reason, operator):
-        self.transitions.append({"alert_id": alert.id, "from_status": from_status, "to_status": alert.status.value, "reason": reason, "operator": operator})
+    async def record_transition(self, alert, *, from_status, reason, operator, scan_id=None):
+        self.transitions.append({
+            "alert_id": alert.id, "from_status": from_status, "to_status": alert.status.value,
+            "reason": reason, "operator": operator, "scan_id": scan_id,
+        })
 
     async def list_all(self) -> list[Alert]:
         return deepcopy(list(self._alerts.values()))

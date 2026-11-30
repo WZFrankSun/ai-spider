@@ -135,7 +135,7 @@ _POSTAL_FORMATTING = str.maketrans("", "", "-\u200b\u200c\u200d\u200e\u200f\ufef
 
 `postal_matches` 的判定逻辑：
 
-```
+```python
 text = readback.translate(_POSTAL_FORMATTING).upper()
 candidate = r"\s*".join(re.escape(character) for character in expected)
 return re.search(r"(?<![^\W_])" + candidate + r"(?![^\W_])", text) is not None
@@ -153,6 +153,12 @@ return re.search(r"(?<![^\W_])" + candidate + r"(?![^\W_])", text) is not None
 ### 5.1 清单文件
 
 `config/products.real.json`，结构 `{ "products": [...] }`。
+
+**该文件只是 real 模式启动时的补录来源，不是商品全量。** `start_monitoring_runtime`（`app/monitoring/entrypoints/service.py`）在启动时遍历清单调用 `products.seed(product)` 灌入数据库；运营通过监控页面录入的商品直接入库，不回写清单文件。
+
+因此**商品总量以数据库 `products` 表为准**，当前为 109 条（全部 `enabled=1`）。清单文件当前 40 条（DE 11 / IT 10 / FR 10 / GB 9）。
+
+已删除商品记录在 `deleted_product_ids` 表（004 迁移），`seed` 会跳过该表中的 ID，避免被删除的商品重新灌入。当前该表 7 条记录。
 
 `CatalogProductRecord`（`app/monitoring/config/catalog_schema.py`）使用 Pydantic，`extra="forbid"`：
 
@@ -421,7 +427,7 @@ DEFAULT_SCALE = 3
 
 `config/phrase_sets.json`，结构 `{ "phrase_sets": [...] }`。每项：
 
-```
+```json
 {
   "country": "ES",
   "platform": "amazon",
@@ -457,7 +463,7 @@ DEFAULT_SCALE = 3
 
 当前 10 条 profile，9 个站点各一条，`selector` 统一为 `#rightCol`，`region` 为 `null`：
 
-```
+```text
 amazon_product_detail_de_live        （DE，遗留 profile）
 amazon_product_detail_de_buy_box
 amazon_product_detail_it_buy_box
@@ -468,7 +474,7 @@ amazon_product_detail_se_buy_box
 amazon_product_detail_be_buy_box
 amazon_product_detail_pl_buy_box
 amazon_product_detail_nl_buy_box
-```
+```text
 
 `RoiCropper` 优先用 CSS 选择器定位元素区域，不可用时回退到相对比例坐标（`region` 字段）。裁剪结果用 `has_image_content()` 校验，非空才送 OCR。
 
@@ -501,7 +507,7 @@ open → acknowledged → pending_verification → resolved
 
 `can_resolve_alert`（`app/monitoring/domain/policies.py`）要求四项同时成立：
 
-```
+```python
 (
     alert.type == AlertType.PRODUCT_ADD_TO_CART_MISSING
     and alert.status == AlertStatus.PENDING_VERIFICATION
@@ -548,7 +554,7 @@ open → acknowledged → pending_verification → resolved
 
 ### 13.2 行为
 
-```
+```python
 enabled_products = await self.products.list_enabled()
 if self.live_only:
     enabled_products = [p for p in enabled_products if supports_live_scan(p)]
@@ -563,7 +569,7 @@ if self.live_only:
 
 ### 13.3 批次摘要
 
-```
+```python
 @dataclass
 class ScanBatchSummary:
     started_at: datetime
@@ -577,7 +583,7 @@ class ScanBatchSummary:
 
 `supports_live_scan`（`domain/policies.py`）：
 
-```
+```python
 product.platform == "amazon" and product.country in LIVE_AMAZON_COUNTRIES
 ```
 
@@ -598,11 +604,11 @@ product.platform == "amazon" and product.country in LIVE_AMAZON_COUNTRIES
 
 ```
 POST /api/scan-runs
-  → 202 {"run_id": "<uuid>", "total": 40, "status": "running"}
+  → 202 {"run_id": "<uuid>", "total": 109, "status": "running"}
 
 GET /api/scan-runs/{run_id}
   → 200 {"run_id": "...", "status": "running|finished",
-         "total": 40, "healthy": 0, "inventory_risk": 0,
+         "total": 109, "healthy": 0, "inventory_risk": 0,
          "technical_failure": 0, "failed_product_ids": [],
          "started_at": "...", "finished_at": null}
 ```
@@ -625,11 +631,11 @@ GET /api/scan-runs/{run_id}
 
 ### 14.4 为什么不用同步长连接
 
-40 商品、3 并发，单商品约 30–40 秒，一轮约 8–15 分钟。同步接口在此量级下会被客户端、代理或 uvicorn 前置超时打断，而扫描已跑了一半且无法续跑。
+109 商品、3 并发，单商品约 30–40 秒，一轮约 20–30 分钟。同步接口在此量级下会被客户端、代理或 uvicorn 前置超时打断，而扫描已跑了一半且无法续跑。
 
 ### 14.5 为什么不用 skill 循环调单商品接口
 
-串行 40 个商品约 25 分钟；拿不到批次摘要；无并发控制（`BrowserManager` 为单例，并发调会争抢浏览器资源）；中断后无状态可恢复。
+串行 109 个商品约 70 分钟；拿不到批次摘要；无并发控制（`BrowserManager` 为单例，并发调会争抢浏览器资源）；中断后无状态可恢复。
 
 ## 15. API 合同
 
@@ -669,7 +675,7 @@ GET /api/scan-runs/{run_id}
 
 `GET /api/scans/{scan_id}/screenshots/{kind}` 做路径校验：
 
-```
+```python
 root = (Path.cwd() / "output" / "artifacts").resolve()
 candidate = Path(raw_path).resolve()
 candidate.relative_to(root)   # 越界则 404

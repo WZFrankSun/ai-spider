@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.monitoring.domain.models import (
     Alert,
+    AlertArchive,
     AlertStatus,
     AlertType,
     Product,
@@ -17,8 +18,11 @@ from app.monitoring.domain.models import (
     ScanObservation,
 )
 from app.monitoring.adapters.mysql.models import (
-    AlertModel, AlertTransitionModel, DeletedProductModel, ProductModel, ScanRunModel,
+    AlertArchiveModel, AlertModel, AlertTransitionModel, DeletedProductModel, ProductModel, ScanRunModel,
 )
+
+
+_TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED.value, AlertStatus.DISMISSED.value)
 
 
 class SqlAlchemyProductRepository:
@@ -118,7 +122,7 @@ class SqlAlchemyAlertRepository:
                 .where(
                     AlertModel.product_id == product_id,
                     AlertModel.type == AlertType.PRODUCT_ADD_TO_CART_MISSING.value,
-                    AlertModel.status.not_in([AlertStatus.RESOLVED.value, AlertStatus.DISMISSED.value]),
+                    AlertModel.status.not_in(_TERMINAL_ALERT_STATUSES),
                 )
                 .order_by(AlertModel.updated_at.desc())
                 .limit(1)
@@ -131,7 +135,11 @@ class SqlAlchemyAlertRepository:
         async with self.session_factory() as session:
             async with session.begin():
                 existing = await session.get(AlertModel, alert.id)
-                await session.merge(_alert_record(alert, existing, now))
+                record = await session.merge(_alert_record(alert, existing, now))
+                await session.flush()
+                await session.refresh(record, attribute_names=["created_at", "updated_at"])
+                created_at, updated_at = _as_utc(record.created_at), _as_utc(record.updated_at)
+        alert.created_at, alert.updated_at = created_at, updated_at
 
     async def get(self, alert_id: str) -> Alert | None:
         async with self.session_factory() as session:
@@ -142,6 +150,66 @@ class SqlAlchemyAlertRepository:
         async with self.session_factory() as session:
             result = await session.execute(select(AlertModel).order_by(AlertModel.updated_at.desc()))
             return [_to_alert(record) for record in result.scalars()]
+
+    async def list_archivable(self, *, before: datetime) -> list[Alert]:
+        async with self.session_factory() as session:
+            records = await session.scalars(select(AlertModel).where(
+                AlertModel.status.in_(_TERMINAL_ALERT_STATUSES),
+                AlertModel.updated_at < _as_utc(before),
+            ))
+            return [_to_alert(record) for record in records]
+
+    async def archive(self, alerts: list[Alert], *, reason: str) -> int:
+        if not alerts:
+            return 0
+        candidates = {alert.id: alert for alert in alerts}
+        now = datetime.now(timezone.utc)
+        async with self.session_factory() as session, session.begin():
+            # 定时任务和手动触发可能并发，锁定并复核主表，避免移动已重新打开或更新的告警。
+            result = await session.scalars(
+                select(AlertModel).where(AlertModel.id.in_(candidates)).order_by(AlertModel.id).with_for_update()
+            )
+            records = [
+                record for record in result
+                if record.id in candidates and record.status in _TERMINAL_ALERT_STATUSES
+                and _to_alert(record) == candidates[record.id]
+            ]
+            for record in records:
+                # 原告警 ID 可以复用，每轮都需要独立保存一条历史。
+                session.add(AlertArchiveModel(
+                    alert_id=record.id, type=record.type, status=record.status,
+                    product_id=record.product_id, failure_count=record.failure_count,
+                    operator_note=record.operator_note, metadata_json=record.metadata_json,
+                    created_at=record.created_at, updated_at=record.updated_at,
+                    archived_at=now, archive_reason=reason,
+                ))
+            # 先验证快照能写入，再在同一事务中移除主表行。
+            await session.flush()
+            for record in records:
+                await session.delete(record)
+        return len(records)
+
+    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
+        async with self.session_factory() as session:
+            records = await session.scalars(
+                select(AlertArchiveModel)
+                .order_by(AlertArchiveModel.archived_at.desc(), AlertArchiveModel.id.desc())
+                .limit(max(0, limit))
+            )
+            return [_to_archive(record) for record in records]
+
+    async def delete(self, alert_ids: list[str]) -> int:
+        if not alert_ids:
+            return 0
+        async with self.session_factory() as session, session.begin():
+            selected_ids = set(alert_ids)
+            result = await session.scalars(
+                select(AlertModel).where(AlertModel.id.in_(selected_ids)).order_by(AlertModel.id).with_for_update()
+            )
+            records = [record for record in result if record.id in selected_ids]
+            for record in records:
+                await session.delete(record)
+        return len(records)
 
     async def record_transition(self, alert, *, from_status, reason, operator) -> None:
         async with self.session_factory() as session:
@@ -260,4 +328,22 @@ def _to_alert(record: AlertModel) -> Alert:
         failure_count=record.failure_count,
         operator_note=record.operator_note,
         metadata=dict(record.metadata_json or {}),
+        created_at=_as_utc(record.created_at),
+        updated_at=_as_utc(record.updated_at),
     )
+
+
+def _to_archive(record: AlertArchiveModel) -> AlertArchive:
+    return AlertArchive(
+        id=record.id, alert_id=record.alert_id, type=AlertType(record.type),
+        status=AlertStatus(record.status), product_id=record.product_id,
+        failure_count=record.failure_count, operator_note=record.operator_note,
+        metadata=dict(record.metadata_json or {}), created_at=_as_utc(record.created_at),
+        updated_at=_as_utc(record.updated_at), archived_at=_as_utc(record.archived_at),
+        archive_reason=record.archive_reason,
+    )
+
+
+def _as_utc(value: datetime) -> datetime:
+    # MySQL 的 DATETIME 不携带时区，已有时间戳按 UTC 写入。
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)

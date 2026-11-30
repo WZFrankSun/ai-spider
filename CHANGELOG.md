@@ -2,6 +2,16 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-11-30｜M5 新增告警归档页面与查询接口｜`api/routes.py`、`templates/index.html`、归档 API 和监控页面测试｜页面支持确认归档、刷新告警和查看历史，接口限制返回条数且省略原始元数据｜196 项测试全部通过，Chromium 联通隔离 SQL 仓储验证同一 ID 的两条快照；最终 DE Live 两个样例符合预期，原开放告警累计 8→9。
+
+- 2026-11-30｜M4 接入告警归档调度和手动接口｜运行配置、服务生命周期、归档用例、API、`.env.example` 和专项测试｜归档默认关闭，独立于巡检，循环失败记录异常后继续；手动触发共用保留期规则｜194 项测试全部通过，隔离测试验证终结告警移动；本模块未执行 Live 验收。
+
+- 2026-11-30｜M3 新增告警归档领域规则和用例｜`domain/policies.py`、`application/archive_alerts.py` 及两份测试｜终结告警严格超过保留期才可归档，逐条核对实际移动的 ID｜190 项测试全部通过；Live 随 M5 最终版本统一验收。
+
+- 2026-11-30｜M2 新增告警归档仓储能力｜涉及告警领域模型、仓储端口、SQL 与内存仓储及两份仓储测试｜回填告警时间戳，支持查询待归档和已归档记录，事务内先写快照再移除主表行，跳过已变化的候选｜186 项测试全部通过；DE Live 健康与库存风险样例均符合预期，原开放告警累计 7→8；未执行生产归档。
+
+- 2026-11-30｜M1 新增告警归档表与迁移｜`app/monitoring/adapters/mysql/models.py`、`migrations/versions/005_alert_archives.py`、`tests/test_alert_archive_migration.py`｜记录完整告警快照，使用自增主键和非唯一原告警 ID 索引，支持降级｜183 项测试通过，隔离 SQLite 验证升降级与重复原 ID，MySQL 升降级 SQL 已离线核对；未执行生产迁移或 Live 验收。
+
 - 2026-11-27｜补充核心逻辑注释｜涉及 `app/monitoring/adapters/playwright_scanner.py`、`app/monitoring/application/real_observation.py`、`app/monitoring/application/phrase_matching.py`、`app/monitoring/adapters/ocr_tesseract.py`、`app/monitoring/adapters/roi.py`、`app/platforms/ecommerce/amazon.yaml`｜为弹窗点击与等待设置、DOM 与 OCR 双证据判定、词库归一化与匹配、ROI 裁剪、OCR 放大等核心逻辑补充中文注释，说明各段等待上限的取值依据、两段式配送弹窗的流程、多语言选择器的漏配后果，以及 dom_state 三态中 False 与 None 的安全性差异｜纯注释改动，261 行新增、0 行删除，去掉 docstring 后 AST 与改动前完全一致；182 项测试全部通过；未执行 Live 验收。
 
 - 2026-11-27｜M8、M9 修复后 ES 与 IT 站 Live 验收｜本机 8000 服务，进程启动 10:37:52 晚于代码修改 10:32:43｜ES B0DZPBTM2S 读回 "Anadir a la cesta" 判定 healthy 且无告警；ES B0BSN9VR7K、IT B0BHF3M4TK、IT B0CQMFJ888 均判定 inventory_risk 并各生成一条活动库存告警（累计 1、2、2），证据图可读取｜四个样例各发起一次扫描，定时扫描保持关闭，未点击加购。

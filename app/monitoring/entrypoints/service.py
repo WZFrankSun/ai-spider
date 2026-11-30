@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import AsyncIterator
 
+from app.monitoring.application.archive_alerts import ArchiveAlerts, run_archive_forever
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.adapters.mysql.health import check_database
 from app.monitoring.entrypoints.hourly_scan import run_forever
@@ -17,6 +18,7 @@ class RuntimeHandles:
     scheduler_task: asyncio.Task | None
     browser_manager: object | None
     scheduler_enabled: bool
+    archive_task: asyncio.Task | None = None
 
 
 async def start_monitoring_runtime(
@@ -63,11 +65,22 @@ async def start_monitoring_runtime(
         )
     container.scheduler_enabled = enabled
     container.scheduler_running = bool(scheduler_task)
-    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled)
+    archive_task = None
+    if config.archive_enabled:
+        archive_task = asyncio.create_task(run_archive_forever(
+            ArchiveAlerts(container.alerts, retention_hours=config.alert_retention_hours),
+            interval_seconds=config.archive_interval_seconds,
+            stop_event=stop_event,
+        ))
+    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled, archive_task)
 
 
 async def stop_monitoring_runtime(handles: RuntimeHandles) -> None:
     handles.stop_event.set()
+    if handles.archive_task is not None:
+        handles.archive_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await handles.archive_task
     if handles.scheduler_task is not None:
         handles.scheduler_task.cancel()
         with suppress(asyncio.CancelledError):

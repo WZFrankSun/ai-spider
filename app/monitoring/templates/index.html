@@ -136,7 +136,18 @@
     <section>
       <h2>告警事件</h2>
       <div class="filters"><label for="alert-filter">告警状态</label><select id="alert-filter"><option value="active">活动告警</option><option value="closed">已关闭</option></select></div>
+      <div class="filters">
+        <button id="toggle-alert-archives" type="button" aria-expanded="false" aria-controls="alert-archives">查看归档</button>
+        <button id="archive-terminal-alerts" type="button" data-operation="archive-alerts">归档已终结告警</button>
+      </div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table><thead><tr><th>类型</th><th>商品</th><th>状态</th><th class="numeric">失败次数</th><th>操作</th></tr></thead><tbody id="alerts"></tbody></table></div>
+      <div id="alert-archives" hidden>
+        <h3>告警归档</h3>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="告警归档列表">
+          <table><thead><tr><th>类型</th><th>商品</th><th>状态</th><th class="numeric">失败次数</th><th>归档时间</th><th>归档原因</th></tr></thead>
+          <tbody id="archived-alert-rows"></tbody></table>
+        </div>
+      </div>
     </section>
     <section id="sku-history" hidden>
       <h2 id="sku-history-title">扫描历史</h2>
@@ -413,6 +424,55 @@
       }
     }
     document.querySelector('#alert-filter').addEventListener('change', refreshAfterAction);
+    const archivePanel = document.querySelector('#alert-archives');
+    const archiveToggle = document.querySelector('#toggle-alert-archives');
+    const archiveRows = document.querySelector('#archived-alert-rows');
+    const archiveReasons = { retention_expired: '超过保留期', manual: '手动归档' };
+
+    async function loadArchivedAlerts() {
+      const rows = await json('/api/alerts/archived');
+      const productsById = new Map(cachedProducts.map(product => [product.id, product]));
+      archiveRows.innerHTML = rows.map(row => {
+        const product = productsById.get(row.product_id);
+        const name = product ? productLabel(product) + ' · ' + product.country : row.product_id;
+        return `<tr><td>${esc(row.type)}</td><td>${esc(name)}</td><td>${esc(labels[row.status] || row.status)}</td><td class="numeric">${esc(row.failure_count)}</td><td>${esc(new Date(row.archived_at).toLocaleString())}</td><td>${esc(archiveReasons[row.archive_reason] || row.archive_reason)}</td></tr>`;
+      }).join('') || '<tr><td colspan="6" class="muted">暂无归档告警</td></tr>';
+    }
+
+    archiveToggle.addEventListener('click', async () => {
+      archivePanel.hidden = !archivePanel.hidden;
+      archiveToggle.setAttribute('aria-expanded', String(!archivePanel.hidden));
+      archiveToggle.textContent = archivePanel.hidden ? '查看归档' : '隐藏归档';
+      if (!archivePanel.hidden) {
+        try {
+          await loadArchivedAlerts();
+        } catch (error) {
+          showToast(`归档列表加载失败：${errorMessage(error)}`, 'error');
+        }
+      }
+    });
+
+    document.querySelector('#archive-terminal-alerts').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const key = button.dataset.operation;
+      if (!window.confirm('归档后，超过保留期的已终结告警将从告警列表移出，仍可在归档区查询。此操作不可撤销。确认归档？')) return;
+      if (!beginOperation(key, button, '归档中…')) return;
+      try {
+        const result = await json('/api/alerts/archive', { method: 'POST' });
+        showToast(`已归档 ${result.archived_count} 条告警`, 'success');
+        try {
+          await render();
+          if (!archivePanel.hidden) await loadArchivedAlerts();
+        } catch {
+          showToast('归档已完成，列表刷新失败，请刷新页面', 'warning');
+        }
+      } catch (error) {
+        showToast(`归档请求失败：${errorMessage(error)}`, 'error');
+      } finally {
+        endOperation(key, button, '归档已终结告警');
+      }
+    });
+
     const entryForm = document.querySelector('#product-entry');
     const marketOptions = __ENTRY_COUNTRIES__.map(market => `<option>${market}</option>`).join('');
     entryForm.elements.country.innerHTML = '<option value="">请选择站点</option>' + marketOptions;

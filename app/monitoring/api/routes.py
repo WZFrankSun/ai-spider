@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any, Callable
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 
 from app.monitoring.adapters.demo_scanner import DemoScanner
@@ -221,6 +221,22 @@ def create_monitoring_app(
     @app.get("/api/alerts")
     async def alerts() -> list[dict]:
         return [_alert_json(alert) for alert in await state.alerts.list_all()]
+
+    @app.get("/api/alerts/archived")
+    async def archived_alerts(limit: int = Query(default=100, ge=1, le=500)) -> list[dict]:
+        return [{
+            "id": row.id,
+            "alert_id": row.alert_id,
+            "type": row.type.value,
+            "status": row.status.value,
+            "product_id": row.product_id,
+            "failure_count": row.failure_count,
+            "operator_note": row.operator_note,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+            "archived_at": row.archived_at,
+            "archive_reason": row.archive_reason,
+        } for row in await state.alerts.list_archived(limit=limit)]
 
     @app.post("/api/alerts/archive")
     async def archive_alerts() -> dict:

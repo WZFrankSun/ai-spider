@@ -31,6 +31,9 @@ class MonitoringRuntimeConfig:
     tesseract_cmd: str | None = None
     tesseract_languages: str = "eng+deu+ita"
     ocr_scale: int = 3
+    archive_enabled: bool = False
+    archive_interval_seconds: int = 3600
+    alert_retention_hours: int = 12
 
 
 def load_monitoring_config(
@@ -81,6 +84,9 @@ def load_monitoring_config(
         tesseract_cmd=values.get("TESSERACT_CMD", "").strip() or None,
         tesseract_languages=values.get("TESSERACT_LANGUAGES", "eng+deu+ita").strip() or "eng+deu+ita",
         ocr_scale=_positive_int(values, "OCR_SCALE", 3),
+        archive_enabled=_as_bool(values.get("MONITORING_ARCHIVE_ENABLED", "false")),
+        archive_interval_seconds=_positive_int(values, "MONITORING_ARCHIVE_INTERVAL_SECONDS", 3600),
+        alert_retention_hours=_positive_int(values, "MONITORING_ALERT_RETENTION_HOURS", 12),
     )
 
 

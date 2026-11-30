@@ -17,6 +17,7 @@ from app.monitoring.adapters.memory_repositories import (
     MemoryScanRepository,
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
+from app.monitoring.application.archive_alerts import ArchiveAlerts
 from app.monitoring.application.dismiss_alert import DismissAlert, DismissRequest
 from app.monitoring.application.verify_alert import VerifyAlert
 from app.monitoring.domain.models import (
@@ -28,7 +29,7 @@ from app.monitoring.domain.models import (
 from app.monitoring.runtime_config import MonitoringRuntimeConfig, load_monitoring_config, monitoring_status
 
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, amazon_asin
-from app.monitoring.application.ports import DuplicateProductError, ProductRepository
+from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
 
@@ -37,7 +38,7 @@ from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal
 class MonitoringContainer:
     products: ProductRepository
     scans: MemoryScanRepository
-    alerts: MemoryAlertRepository
+    alerts: AlertRepository
     scanner: Any
     scan_product: ScanProduct
     verify_alert: VerifyAlert
@@ -64,7 +65,7 @@ class MonitoringContainer:
         scanner: Any,
         *,
         scans: MemoryScanRepository | None = None,
-        alerts: MemoryAlertRepository | None = None,
+        alerts: AlertRepository | None = None,
         mode: str = "real",
         demo_auto_recover: bool = False,
     ) -> "MonitoringContainer":
@@ -220,6 +221,17 @@ def create_monitoring_app(
     @app.get("/api/alerts")
     async def alerts() -> list[dict]:
         return [_alert_json(alert) for alert in await state.alerts.list_all()]
+
+    @app.post("/api/alerts/archive")
+    async def archive_alerts() -> dict:
+        result = await ArchiveAlerts(
+            state.alerts, retention_hours=runtime_config.alert_retention_hours
+        ).execute()
+        return {
+            "archived_count": result.archived_count,
+            "archived_ids": result.archived_ids,
+            "skipped_count": result.skipped_count,
+        }
 
     @app.post("/api/products/{product_id}/scan")
     async def scan(product_id: str) -> dict:

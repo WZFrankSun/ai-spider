@@ -1,8 +1,13 @@
+import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from app.monitoring.application.ports import AlertRepository
 from app.monitoring.domain.policies import is_archivable
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -33,3 +38,21 @@ class ArchiveAlerts:
                     archived_ids.append(alert.id)
         count = len(archived_ids)
         return ArchiveResult(count, archived_ids, len(candidates) - count)
+
+
+async def run_archive_forever(
+    archive_alerts: ArchiveAlerts, *, interval_seconds: float = 3600,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    if interval_seconds <= 0:
+        raise ValueError("interval_seconds must be positive")
+    stop = stop_event if stop_event is not None else asyncio.Event()
+    while not stop.is_set():
+        try:
+            await archive_alerts.execute()
+        except Exception:
+            logger.exception("alert archive cycle failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
+        except TimeoutError:
+            continue

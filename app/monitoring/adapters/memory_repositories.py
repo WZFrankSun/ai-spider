@@ -1,13 +1,53 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timezone
 
-from app.monitoring.application.ports import DuplicateProductError
+from app.monitoring.application.ports import ArtifactMetadata, ArtifactRecord, ArtifactRef, DuplicateProductError
 from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, Scan
 
 
 _TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED, AlertStatus.DISMISSED)
+
+
+class MemoryArtifactRepository:
+    def __init__(self):
+        self._records: dict[str, ArtifactRecord] = {}
+
+    async def add(
+        self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef, *, scan_status: str = "",
+    ) -> None:
+        await self.add_many([ArtifactRecord(
+            ref.artifact_id, product_id, metadata.country, metadata.platform, metadata.sku,
+            metadata.artifact_type, ref.path, metadata.captured_at, scan_status=scan_status,
+        )])
+
+    async def add_many(self, records: list[ArtifactRecord]) -> None:
+        for record in records:
+            current = self._records.get(record.artifact_id)
+            self._records[record.artifact_id] = replace(
+                record, deleted_at=current.deleted_at if current else record.deleted_at,
+            )
+
+    async def list_for_product(self, product_id: str) -> list[ArtifactRecord]:
+        return [record for record in self._records.values() if record.product_id == product_id]
+
+    async def mark_deleted(self, artifact_id: str, deleted_at: datetime) -> None:
+        if artifact_id in self._records:
+            self._records[artifact_id] = replace(self._records[artifact_id], deleted_at=deleted_at)
+
+    async def list_active(self) -> list[ArtifactRecord]:
+        return [record for record in self._records.values() if record.deleted_at is None]
+
+    async def list_healthy_before(self, product_id: str, *, before: datetime) -> list[ArtifactRecord]:
+        return [
+            record for record in await self.list_active()
+            if record.product_id == product_id and record.scan_status == "healthy" and record.created_at < before
+        ]
+
+    async def list_by_scan_status(self, scan_status: str) -> list[ArtifactRecord]:
+        return [record for record in self._records.values() if record.scan_status == scan_status]
 
 
 class MemoryProductRepository:

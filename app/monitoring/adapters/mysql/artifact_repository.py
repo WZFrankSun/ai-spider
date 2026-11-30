@@ -34,11 +34,26 @@ class SqlAlchemyArtifactRepository:
                 )
 
     async def list_for_product(self, product_id: str) -> list[ArtifactRecord]:
+        return await self._list(ArtifactModel.product_id == product_id)
+
+    async def list_active(self) -> list[ArtifactRecord]:
+        return await self._list(ArtifactModel.deleted_at.is_(None))
+
+    async def list_healthy_before(self, product_id: str, *, before: datetime) -> list[ArtifactRecord]:
+        return await self._list(
+            ArtifactModel.deleted_at.is_(None), ArtifactModel.product_id == product_id,
+            ArtifactModel.scan_status == "healthy", ArtifactModel.created_at < before,
+        )
+
+    async def list_by_scan_status(self, scan_status: str) -> list[ArtifactRecord]:
+        return await self._list(ArtifactModel.scan_status == scan_status)
+
+    async def _list(self, *criteria) -> list[ArtifactRecord]:
         async with self.session_factory() as session:
             result = await session.execute(
                 select(ArtifactModel)
-                .where(ArtifactModel.product_id == product_id)
-                .order_by(ArtifactModel.created_at)
+                .where(*criteria)
+                .order_by(ArtifactModel.created_at, ArtifactModel.id)
             )
             return [_to_record(item) for item in result.scalars()]
 

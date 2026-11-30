@@ -63,6 +63,15 @@ class ArtifactRepository(Protocol):
     async def mark_deleted(self, artifact_id: str, deleted_at: datetime) -> None:
         ...
 
+    async def list_active(self) -> list[ArtifactRecord]:
+        ...
+
+    async def list_healthy_before(self, product_id: str, *, before: datetime) -> list[ArtifactRecord]:
+        ...
+
+    async def list_by_scan_status(self, scan_status: str) -> list[ArtifactRecord]:
+        ...
+
 
 @dataclass(frozen=True)
 class ImageRegion:

@@ -41,6 +41,22 @@ class ArtifactRetentionTests(unittest.IsolatedAsyncioTestCase):
         record = artifact("error-1", "", datetime.now(timezone.utc) - timedelta(days=30))
         self.assertEqual(await service.cleanup([record]), [])
 
+    async def test_expired_evidence_is_retained_while_product_has_active_alert(self):
+        now = datetime.now(timezone.utc)
+        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"), retention_days=3)
+        record = artifact("old", "inventory_risk", (now - timedelta(days=3)).replace(tzinfo=None))
+        self.assertEqual(await service.cleanup([record], now=now, active_product_ids={"product-1"}), [])
+        self.assertEqual(await service.cleanup([record], now=now, active_product_ids=set()), ["old"])
+
+    async def test_health_evidence_without_completed_scan_is_retained(self):
+        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
+        record = artifact("latest", "healthy", datetime.now(timezone.utc) - timedelta(days=90))
+        self.assertEqual(await service.cleanup([record]), [])
+
+    def test_invalid_retention_days_are_rejected(self):
+        with self.assertRaises(ValueError):
+            ArtifactRetentionService(LocalArtifactStore("output/test-retention"), retention_days=0)
+
 
 if __name__ == "__main__":
     unittest.main()

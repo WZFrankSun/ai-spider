@@ -40,7 +40,7 @@ from app.monitoring.runtime_config import MonitoringRuntimeConfig, load_monitori
 from .errors import ErrorCode, api_error, register_exception_handlers
 from .responses import (
     AlertResponse, ApiResponse, ErrorResponse, MonitoredProductResponse, ProductResponse, ScanBatchAccepted,
-    ScanBatchResponse, ScanResponse, ScanResultResponse, ok,
+    ScanBatchResponse, ScanQueueItem, ScanResponse, ScanResultResponse, ok,
 )
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, ScanBatchRequest, amazon_asin
 from .security import WriteAuth
@@ -124,6 +124,7 @@ def create_monitoring_app(
     @asynccontextmanager
     async def local_lifespan(_app):
         await batches.recover_interrupted()
+        await batches.resume_pending()
         try:
             yield
         finally:
@@ -140,7 +141,8 @@ def create_monitoring_app(
     async def start_scan_batch(request: ScanBatchRequest | None = None) -> ApiResponse:
         request = request or ScanBatchRequest()
         try:
-            batch = await batches.start(product_ids=request.product_ids, requested_by=request.requested_by)
+            batch = await batches.start(product_ids=request.product_ids, requested_by=request.requested_by,
+                                        enqueue_if_busy=request.enqueue_if_busy)
         except ScanBatchRunningError as error:
             raise api_error(409, ErrorCode.SCAN_BATCH_RUNNING, str(error)) from error
         except ValueError as error:
@@ -150,6 +152,25 @@ def create_monitoring_app(
     @app.get("/api/scan-runs", response_model=ApiResponse[str | None])
     async def running_scan_batch() -> ApiResponse:
         return ok(await batches.running_id())
+
+    @app.get("/api/scan-runs/queue", response_model=ApiResponse[list[ScanQueueItem]])
+    async def scan_queue() -> ApiResponse:
+        active = await batches.active_batches()
+        if not active:
+            return ok([])
+        countries = {product.id: product.country for product in await state.products.list_all()}
+        queue = []
+        position = 0
+        for batch in active:
+            if batch.status == "queued":
+                position += 1
+            markets = {countries.get(id) for id in (batch.requested_product_ids or ())}
+            queue.append(ScanQueueItem(
+                task_id=batch.id, status=batch.status, total=batch.total, finished_count=batch.finished_count,
+                country=next(iter(markets)) if len(markets) == 1 else None,
+                queue_position=position if batch.status == "queued" else None, queued_at=batch.queued_at,
+            ))
+        return ok(queue)
 
     @app.get("/api/scan-runs/{task_id}", response_model=ApiResponse[ScanBatchResponse])
     async def get_scan_batch(

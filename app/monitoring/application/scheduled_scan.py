@@ -86,13 +86,13 @@ class HourlyScanRunner:
                     )
                 except ScanInProgressError:
                     # 同一商品可能正由页面复查，不能覆盖它的运行状态。
-                    item = self._failed_item(product.id, "SCAN_IN_PROGRESS", "商品正在扫描或复查")
+                    item = self.failed_item(product.id, "SCAN_IN_PROGRESS", "商品正在扫描或复查")
                 except asyncio.TimeoutError:
                     if on_product_finished is None:
                         await self._mark_technical_failure(product)
-                    item = self._failed_item(product.id, "SCAN_TIMEOUT", "商品扫描超时")
+                    item = self.failed_item(product.id, "SCAN_TIMEOUT", "商品扫描超时")
                 except Exception:
-                    item = self._failed_item(product.id, "INTERNAL_ERROR", "商品扫描失败")
+                    item = self.failed_item(product.id, "INTERNAL_ERROR", "商品扫描失败")
                     if on_product_finished is None:
                         await self._mark_technical_failure(product)
                 if on_product_finished is not None:
@@ -119,7 +119,7 @@ class HourlyScanRunner:
         return summary
 
     @staticmethod
-    def _failed_item(product_id: str, code: str, message: str) -> ScanBatchItem:
+    def failed_item(product_id: str, code: str, message: str) -> ScanBatchItem:
         return ScanBatchItem(
             product_id, ProductScanStatus.TECHNICAL_FAILURE, datetime.now(timezone.utc), code, message,
         )

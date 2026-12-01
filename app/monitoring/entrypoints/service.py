@@ -37,6 +37,8 @@ async def start_monitoring_runtime(
     if batches is not None:
         await batches.recover_interrupted()
     if config.mode != "real":
+        if batches is not None:
+            await batches.resume_pending()
         return RuntimeHandles(asyncio.Event(), None, None, False, scan_batches=batches)
 
     maintenance = getattr(container, "daily_maintenance", None)
@@ -57,6 +59,8 @@ async def start_monitoring_runtime(
     browser_manager = getattr(scanner, "browser_manager", None)
     if browser_manager is not None:
         await browser_manager.start()
+    if batches is not None:
+        await batches.resume_pending()
 
     stop_event = asyncio.Event()
     scheduler_task = None

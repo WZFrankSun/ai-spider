@@ -18,6 +18,7 @@ class ScanBatchApiTests(unittest.TestCase):
             task = created.json()["data"]
             self.assertEqual(task["status"], "running")
             self.assertEqual(task["total"], 1)
+            self.assertEqual(client.get("/api/scan-runs/queue").status_code, 200)
             response = client.get(f"/api/scan-runs/{task['task_id']}?include_items=false")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["data"]["items"], [])

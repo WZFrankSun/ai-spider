@@ -23,6 +23,7 @@ from app.monitoring.adapters.product_catalog import JsonProductCatalogLoader
 from app.monitoring.adapters.roi import JsonRoiProfileLoader
 from app.monitoring.adapters.mysql.engine import create_session_factory, create_sqlalchemy_engine
 from app.monitoring.adapters.mysql.artifact_repository import SqlAlchemyArtifactRepository
+from app.monitoring.adapters.mysql.history_repository import SqlAlchemyHistoryRepository
 from app.monitoring.adapters.mysql.repositories import (
     SqlAlchemyAlertRepository,
     SqlAlchemyProductRepository,
@@ -31,7 +32,10 @@ from app.monitoring.adapters.mysql.repositories import (
 )
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
+from app.monitoring.application.archive_alerts import ArchiveAlerts
+from app.monitoring.application.daily_maintenance import DailyMaintenance
 from app.monitoring.application.delivery_diagnostics import DeliveryDiagnosticStore
+from app.monitoring.application.history_cleanup import HistoryCleanup
 from app.monitoring.application.phrase_matching import JsonPhraseSetLoader
 from app.monitoring.application.real_observation import RealObservationFactory
 from app.monitoring.application.scan_batches import ScanBatches
@@ -127,6 +131,13 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
             retention_days=config.artifact_retention_days,
             diagnostics=DeliveryDiagnosticStore(config.artifact_root.parent / "delivery-diagnostics"),
             coordinator=container.scan_product.coordinator,
+        )
+        container.daily_maintenance = DailyMaintenance(
+            ArchiveAlerts(alerts, retention_hours=config.alert_retention_hours),
+            container.artifact_cleanup,
+            HistoryCleanup(SqlAlchemyHistoryRepository(sessions), config.artifact_root,
+                           container.scan_product.coordinator),
+            artifact_store.root / ".daily-maintenance-last-success",
         )
     return container
 

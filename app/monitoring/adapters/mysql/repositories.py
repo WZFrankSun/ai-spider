@@ -67,6 +67,32 @@ class SqlAlchemyScanBatchRepository:
                 select(ScanBatchModel.id).where(ScanBatchModel.status == "running").limit(1)
             )
 
+    @staticmethod
+    def _pending():
+        return select(ScanBatchModel).where(ScanBatchModel.status == "queued").order_by(
+            ScanBatchModel.queued_at, ScanBatchModel.id)
+
+    async def list_pending(self) -> list[ScanBatch]:
+        async with self.session_factory() as session:
+            rows = await session.scalars(self._pending())
+            return [self._batch(row) for row in rows]
+
+    async def claim_next(self, now: datetime) -> ScanBatch | None:
+        async with self.session_factory() as session, session.begin():
+            running = await session.scalar(select(ScanBatchModel.id)
+                                           .where(ScanBatchModel.status == "running").limit(1).with_for_update())
+            if running is not None:
+                return None
+            row = await session.scalar(self._pending().limit(1).with_for_update())
+            if row is None:
+                return None
+            result = await session.execute(update(ScanBatchModel).where(
+                ScanBatchModel.id == row.id, ScanBatchModel.status == "queued"
+            ).values(status="running", started_at=now))
+            if result.rowcount != 1:
+                return None
+            return self._batch(row)
+
     async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
         async with self.session_factory() as session, session.begin():
             row = await session.get(ScanBatchModel, task_id, with_for_update=True)
@@ -106,6 +132,8 @@ class SqlAlchemyScanBatchRepository:
         values = {field.name: getattr(row, field.name) for field in fields(ScanBatch)}
         values["failed_product_ids"] = list(row.failed_product_ids)
         values["started_at"] = SqlAlchemyScanBatchRepository._utc(row.started_at)
+        if row.queued_at is not None:
+            values["queued_at"] = SqlAlchemyScanBatchRepository._utc(row.queued_at)
         if row.finished_at is not None:
             values["finished_at"] = SqlAlchemyScanBatchRepository._utc(row.finished_at)
         return ScanBatch(**values)

@@ -2,6 +2,8 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-12-01｜M15 保护监控写接口｜API 鉴权、运行配置、页面、`.env.example` 与认证测试｜服务端用请求头密钥，页面验证密钥后签发 HttpOnly 会话；读接口及空密钥开发模式继续可用｜221 项测试通过；隔离 Chromium 验证页面录入，隔离 Live 两样例分别为 healthy、inventory_risk，库存告警为 open。
+
 - 2026-12-01｜M14 持久化异步扫描批次与逐件进度｜批次领域模型、扫描 runner、MySQL/内存仓储、迁移 007、API 与服务生命周期｜支持指定商品或全量扫描，原子保存商品结果和计数，单进程重启后保留已有明细｜219 项测试通过，隔离库验证 007 升降级；隔离 Live 两样例分别为 healthy、inventory_risk，库存告警为 open。
 
 - 2026-12-01｜M13 统一监控 API 响应与错误码｜`app/monitoring/api/`、`index.html`、API 与页面测试｜统一 16 个 JSON 接口，补充核心 OpenAPI 模型，保留重复录入定位，适配监控页面｜216 项测试通过；Amazon Live：B0FJ8QL44H 为 healthy，B0GD593MMK 为 inventory_risk，库存告警为 open。

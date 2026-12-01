@@ -157,6 +157,13 @@
     </section>
     </div>
   </main>
+  <dialog id="write-auth-dialog">
+    <form id="write-auth-form" method="dialog">
+      <label>接口密钥 <input id="write-auth-key" type="password" required autocomplete="off"></label>
+      <button class="primary" type="submit">确认</button>
+      <button id="write-auth-cancel" type="button">取消</button>
+    </form>
+  </dialog>
   <script>
     const labels = { not_scanned: '尚未扫描', scanning: '扫描中', healthy: '健康', inventory_risk: '疑似库存异常', technical_failure: '技术故障', open: '待处理', reopened: '重新打开', pending_verification: '待验证', resolved: '已恢复', dismissed: '已确认误报', acknowledged: '已确认' };
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -183,12 +190,42 @@
       if (error?.name === 'TypeError' || error?.message === 'Failed to fetch') return NETWORK_ERROR_MESSAGE;
       return error?.message || '操作失败，请重试';
     }
-    async function json(url, options = {}, timeoutMs = OPERATION_TIMEOUT_MS) {
+    let browserSessionRequest;
+    function openBrowserSession() {
+      if (browserSessionRequest) return browserSessionRequest;
+      const dialog = document.querySelector('#write-auth-dialog');
+      const form = document.querySelector('#write-auth-form');
+      const input = document.querySelector('#write-auth-key');
+      browserSessionRequest = new Promise((resolve, reject) => {
+        let submitted = false;
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          submitted = true;
+          const key = input.value;
+          input.value = '';
+          dialog.close();
+          resolve(json('/api/session', {method: 'POST', headers: {'X-API-Key': key}}, OPERATION_TIMEOUT_MS, false));
+        };
+        dialog.addEventListener('close', () => {
+          form.onsubmit = null;
+          input.value = '';
+          if (!submitted) reject(new Error('已取消认证'));
+        }, {once: true});
+        dialog.showModal();
+      }).finally(() => { browserSessionRequest = null; });
+      return browserSessionRequest;
+    }
+    document.querySelector('#write-auth-cancel').onclick = () => document.querySelector('#write-auth-dialog').close();
+    async function json(url, options = {}, timeoutMs = OPERATION_TIMEOUT_MS, retryAuth = true) {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
       try {
         const response = await fetch(url, { ...options, signal: controller.signal });
         const payload = await response.json().catch(() => ({}));
+        if (retryAuth && response.status === 401 && payload.error?.code === 'UNAUTHORIZED'
+            && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method)) {
+          return openBrowserSession().then(() => json(url, options, timeoutMs, false));
+        }
         if (!response.ok || !payload.success) {
           const error = new Error(payload.error?.message || '请求失败');
           error.code = payload.error?.code;

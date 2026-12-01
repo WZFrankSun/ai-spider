@@ -37,6 +37,8 @@ class MonitoringRuntimeConfig:
     artifact_cleanup_enabled: bool = False
     artifact_cleanup_interval_seconds: int = 3600
     artifact_retention_days: int = 3
+    api_key: str = ""
+    allowed_origins: tuple[str, ...] = ("http://127.0.0.1:8000", "http://localhost:8000")
 
 
 def load_monitoring_config(
@@ -93,6 +95,12 @@ def load_monitoring_config(
         artifact_cleanup_enabled=_as_bool(values.get("MONITORING_ARTIFACT_CLEANUP_ENABLED", "false")),
         artifact_cleanup_interval_seconds=_positive_int(values, "MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS", 3600),
         artifact_retention_days=_positive_int(values, "MONITORING_ARTIFACT_RETENTION_DAYS", 3),
+        api_key=values.get("MONITORING_API_KEY", "").strip(),
+        allowed_origins=tuple(
+            origin.strip().rstrip("/") for origin in values.get(
+                "MONITORING_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000",
+            ).split(",") if origin.strip()
+        ),
     )
 
 

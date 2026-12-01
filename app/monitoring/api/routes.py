@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any, Callable, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 
 from app.monitoring.adapters.demo_scanner import DemoScanner
@@ -39,6 +39,7 @@ from .responses import (
     ScanBatchResponse, ScanResponse, ScanResultResponse, ok,
 )
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, ScanBatchRequest, amazon_asin
+from .security import WriteAuth
 from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
@@ -123,9 +124,12 @@ def create_monitoring_app(
         finally:
             await batches.stop()
 
+    auth = WriteAuth(runtime_config.api_key, runtime_config.allowed_origins)
     app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan or local_lifespan,
+                  dependencies=[Depends(auth.require)],
                   responses={code: {"model": ErrorResponse} for code in (400, 401, 404, 409, 422, 500)})
     register_exception_handlers(app)
+    app.post("/api/session", response_model=ApiResponse[dict])(auth.issue_session)
 
     @app.post("/api/scan-runs", status_code=202, response_model=ApiResponse[ScanBatchAccepted])
     async def start_scan_batch(request: ScanBatchRequest | None = None) -> ApiResponse:

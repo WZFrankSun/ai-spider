@@ -29,7 +29,7 @@ git pull
 git checkout -b feature/m13-workbuddy-readiness
 ```
 
-**不要 push**。提交由用户自己执行。
+**不要 push**。推送由用户自己执行。
 
 ### 模块顺序（严格按序，有依赖）
 

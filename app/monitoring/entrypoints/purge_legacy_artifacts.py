@@ -4,8 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from sqlalchemy import select
+
 from app.monitoring.adapters.mysql.artifact_repository import SqlAlchemyArtifactRepository
 from app.monitoring.adapters.mysql.engine import create_session_factory, create_sqlalchemy_engine
+from app.monitoring.adapters.mysql.models import ScanRunModel
+from app.monitoring.application.evidence_links import evidence_path
 from app.monitoring.runtime_config import load_monitoring_config
 
 
@@ -25,7 +29,7 @@ def purge_legacy_artifacts(
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError("artifact root must be a directory")
-    indexed = {(root / path).resolve() for path in indexed_paths or set()}
+    indexed = {evidence_path(root, path) for path in indexed_paths or set()}
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=retention_days)).timestamp()
     count = size = 0
     for candidate in root.rglob("*"):
@@ -50,7 +54,12 @@ async def _indexed_paths(database_url: str) -> set[str]:
         raise ValueError("database URL is required to exclude indexed evidence")
     engine = create_sqlalchemy_engine(database_url)
     try:
-        return await SqlAlchemyArtifactRepository(create_session_factory(engine)).list_indexed_paths()
+        sessions = create_session_factory(engine)
+        protected = await SqlAlchemyArtifactRepository(sessions).list_indexed_paths()
+        async with sessions() as session:
+            paths = await session.execute(select(ScanRunModel.full_screenshot_path, ScanRunModel.roi_screenshot_path))
+            protected.update(path for row in paths for path in row if path)
+        return protected
     finally:
         await engine.dispose()
 

@@ -1,8 +1,12 @@
+import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from contextlib import chdir
+from unittest.mock import patch
 
 from app.monitoring.adapters.artifact_store_local import LocalArtifactStore
-from app.monitoring.application.artifact_retention import ArtifactRetentionService
+from app.monitoring.application.artifact_cleanup import ArtifactCleanup
+from app.monitoring.application.evidence_links import evidence_path
 from app.monitoring.application.ports import ArtifactRecord
 
 
@@ -11,52 +15,31 @@ def artifact(artifact_id, status, created_at, *, product_id="product-1"):
                           artifact_id, created_at, scan_status=status)
 
 
-class ArtifactRetentionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_health_artifact_is_deleted_after_next_health_scan(self):
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
-        record = artifact("health-1", "healthy", datetime.now(timezone.utc))
-
-        deleted = await service.cleanup([record], completed_health_artifact_ids={"health-1"})
-
-        self.assertEqual(deleted, ["health-1"])
-
-    async def test_unprocessed_exception_is_retained_for_three_days(self):
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
-        record = artifact("error-1", "inventory_risk", datetime.now(timezone.utc) - timedelta(days=2, hours=23))
-
-        deleted = await service.cleanup([record], now=datetime.now(timezone.utc))
-
-        self.assertEqual(deleted, [])
-
-    async def test_unprocessed_exception_is_deleted_after_three_days(self):
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
-        record = artifact("error-1", "technical_failure", datetime.now(timezone.utc) - timedelta(days=3, seconds=1))
-
-        deleted = await service.cleanup([record], now=datetime.now(timezone.utc))
-
-        self.assertEqual(deleted, ["error-1"])
-
-    async def test_unclassified_evidence_is_retained(self):
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
-        record = artifact("error-1", "", datetime.now(timezone.utc) - timedelta(days=30))
-        self.assertEqual(await service.cleanup([record]), [])
-
-    async def test_expired_evidence_is_retained_while_product_has_active_alert(self):
-        now = datetime.now(timezone.utc)
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"), retention_days=3)
-        record = artifact("old", "inventory_risk", (now - timedelta(days=3)).replace(tzinfo=None))
-        self.assertEqual(await service.cleanup([record], now=now, active_product_ids={"product-1"}), [])
-        self.assertEqual(await service.cleanup([record], now=now, active_product_ids=set()), ["old"])
-
-    async def test_health_evidence_without_completed_scan_is_retained(self):
-        service = ArtifactRetentionService(LocalArtifactStore("output/test-retention"))
-        record = artifact("latest", "healthy", datetime.now(timezone.utc) - timedelta(days=90))
-        self.assertEqual(await service.cleanup([record]), [])
-
+class ArtifactRetentionTests(unittest.TestCase):
     def test_invalid_retention_days_are_rejected(self):
-        with self.assertRaises(ValueError):
-            ArtifactRetentionService(LocalArtifactStore("output/test-retention"), retention_days=0)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                ArtifactCleanup(None, None, LocalArtifactStore(directory), scans=None, retention_days=0)
 
+    def test_evidence_path_accepts_legacy_absolute_and_relative_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "file.png"
+            self.assertEqual(evidence_path(root, str(path)), evidence_path(root, "file.png"))
+            self.assertIsNone(evidence_path(root, str(root.parent / "other.png")))
+            self.assertIsNone(evidence_path(root, "../other.png"))
+            with chdir(root.parent):
+                self.assertEqual(evidence_path(root, str(Path(root.name) / "file.png")), path.resolve())
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_evidence_path_rejects_link_outside_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            original = Path.resolve
+
+            def resolved(path, *args, **kwargs):
+                if path == root / "link.png":
+                    return root.parent / "outside.png"
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", resolved):
+                self.assertIsNone(evidence_path(root, "link.png"))

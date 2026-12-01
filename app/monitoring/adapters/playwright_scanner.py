@@ -16,6 +16,7 @@ from app.browser.browser_manager import BrowserManager
 from app.monitoring.adapters.roi import RoiCropper, RoiError, has_image_content
 from app.monitoring.adapters.ocr_tesseract import OcrError
 from app.monitoring.application.artifact_indexing import ScanEvidence
+from app.monitoring.application.delivery_diagnostics import DeliveryDiagnosticStore
 from app.monitoring.application.ports import ArtifactRepository, ArtifactStore
 from app.monitoring.application.real_observation import RealObservationFactory, find_usable_add_to_cart_button
 from app.monitoring.config.markets import AMAZON_LOCALES, resolve_target_postal_code
@@ -287,9 +288,11 @@ class PlaywrightScanner:
             # 配送设置失败**必须终止扫描**，不能降级继续。配送地直接决定
             # 加购按钮的判定基准，配送地不对，结论就是错的。
             if requires_delivery:
+                diagnostics = DeliveryDiagnosticStore(self.delivery_diagnostic_root)
+                directory = diagnostics.start(product.id)
                 try:
                     delivery_error = await asyncio.wait_for(
-                        self._configure_delivery(page, profile, product, target_postal_code),
+                        self._configure_delivery(page, profile, product, target_postal_code, directory),
                         timeout=self.delivery_timeout_ms / 1000,
                     ) or ""
                 except asyncio.TimeoutError:
@@ -300,19 +303,20 @@ class PlaywrightScanner:
                     delivery_error = f"delivery setup failed: {type(exc).__name__}: {exc}"
                 if delivery_error:
                     with suppress(OSError, PlaywrightError, TimeoutError):
-                        directory = self._delivery_diagnostic_dir(product)
-                        directory.mkdir(parents=True, exist_ok=True)
                         await page.screenshot(
                             path=str(directory / "delivery_failed.png"),
                             full_page=False,
                             timeout=min(self.timeout_ms, 5_000),
                         )
+                    diagnostics.finished(product.id, directory, failed=True)
                     await self._close_delivery_dialog(page)
                     evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                     return self._failure(
                         ScanErrorCode.DELIVERY_REGION_UNVERIFIED, delivery_error, started_at,
                         full_screenshot_path=evidence,
                     )
+
+                diagnostics.finished(product.id, directory, failed=False)
 
             screenshot = None
             observation_image = None
@@ -557,10 +561,7 @@ class PlaywrightScanner:
     def _resolve_postal_code(product: Product) -> str:
         return resolve_target_postal_code(product.country)
 
-    def _delivery_diagnostic_dir(self, product: Product) -> Path:
-        return self.delivery_diagnostic_root / product.country / product.platform / product.id
-
-    async def _configure_delivery(self, page, profile, product, postal_code: str) -> str | None:
+    async def _configure_delivery(self, page, profile, product, postal_code: str, diagnostic_dir: Path) -> str | None:
         """设置配送地并回读验证。
 
         这一步决定了后续「加购按钮在不在」的判断基准。Playwright 开的是
@@ -580,8 +581,6 @@ class PlaywrightScanner:
         返回 None 表示成功；返回字符串表示失败原因（调用方据此终止扫描）。
         """
         location = getattr(profile, "location", {})
-        diagnostic_dir = self._delivery_diagnostic_dir(product)
-        diagnostic_dir.mkdir(parents=True, exist_ok=True)
         details = {"delivery_text_before": "", "postal_input_found": False, "postal_input_value": "", "submit_succeeded": False, "confirm_button_found": False, "delivery_text_after": "", "stage": "start"}
         try:
             result = page.locator(location.get("result", "#glow-ingress-block")).first

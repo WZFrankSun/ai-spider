@@ -2,10 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Callable, Protocol
 
 from app.monitoring.domain.models import Alert, AlertArchive, Product, Scan, ScanObservation
 from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
+
+if TYPE_CHECKING:
+    from app.monitoring.application.history_cleanup import HistoryPlan, HistoryReport, HistorySnapshot
+
+
+class HistoryRepository(Protocol):
+    async def cleanup_history(
+        self, planner: Callable[[HistorySnapshot], HistoryPlan], *, dry_run: bool,
+    ) -> HistoryReport: ...
 
 
 class ScanBatchRepository(Protocol):
@@ -64,6 +73,8 @@ class ArtifactStore(Protocol):
 
 
 class ArtifactRepository(Protocol):
+    async def for_filenames(self, filenames: set[str]) -> list[ArtifactRecord]: ...
+
     async def add(
         self, product_id: str, metadata: ArtifactMetadata, ref: ArtifactRef, *, scan_status: str = "",
     ) -> None:
@@ -146,6 +157,14 @@ class ProductRepository(Protocol):
 
 
 class ScanRepository(Protocol):
+    async def screenshot_paths(self, filenames: set[str]) -> list[str]: ...
+
+    async def get(self, scan_id: str) -> Scan | None: ...
+
+    async def list_for_product(self, product_id: str) -> list[Scan]: ...
+
+    async def latest_for_products(self, product_ids: list[str], *, reliable_only: bool = False) -> dict[str, Scan]: ...
+
     async def add(self, scan: Scan) -> None:
         ...
 
@@ -157,6 +176,9 @@ class ScanRepository(Protocol):
 
 
 class AlertRepository(Protocol):
+    async def evidence_transitions(self) -> list[dict]:
+        ...
+
     async def find_active_inventory_alert(self, product_id: str) -> Alert | None:
         ...
 
@@ -183,7 +205,7 @@ class AlertRepository(Protocol):
         """把仍符合候选快照的告警移入归档，返回实际移动数量。"""
         ...
 
-    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
+    async def list_archived(self, *, limit: int | None = 100) -> list[AlertArchive]:
         ...
 
     async def delete(self, alert_ids: list[str]) -> int:

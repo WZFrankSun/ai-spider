@@ -81,6 +81,17 @@ class ScanResultResponse(BaseModel):
     alert: AlertResponse | None
 
 
+class ConfirmedScanResponse(BaseModel):
+    scan_id: str
+    status: str
+    finished_at: str
+
+
+class MonitoredProductResponse(ProductResponse):
+    latest_scan: ScanResponse | None
+    latest_reliable_scan: ConfirmedScanResponse | None
+
+
 class ScanBatchAccepted(BaseModel):
     task_id: str
     status: BatchStatus

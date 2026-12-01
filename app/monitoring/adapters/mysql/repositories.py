@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields
 from datetime import datetime, timezone
 
-from sqlalchemy import desc, select, update
+from sqlalchemy import desc, func, select, union_all, update
 from sqlalchemy.exc import IntegrityError
 from app.monitoring.application.ports import DuplicateProductError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,6 +23,7 @@ from app.monitoring.adapters.mysql.models import (
     ScanBatchModel, ScanBatchItemModel,
 )
 from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
+from app.monitoring.adapters.mysql.evidence_queries import filename_filters
 
 
 _TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED.value, AlertStatus.DISMISSED.value)
@@ -173,6 +174,43 @@ class SqlAlchemyProductRepository:
 
 
 class SqlAlchemyScanRepository:
+    async def screenshot_paths(self, filenames: set[str]) -> list[str]:
+        # 同一扫描的整页与 ROI 共用路径也算两次引用。
+        paths = union_all(select(ScanRunModel.full_screenshot_path.label("path")),
+                          select(ScanRunModel.roi_screenshot_path.label("path"))).subquery()
+        matches = []
+        async with self.session_factory() as session:
+            for criterion in filename_filters(paths.c.path, filenames):
+                matches.extend(await session.scalars(select(paths.c.path).where(criterion)))
+        return matches
+
+    async def get(self, scan_id: str) -> Scan | None:
+        async with self.session_factory() as session:
+            record = await session.get(ScanRunModel, scan_id)
+            return _to_scan(record) if record else None
+
+    async def list_for_product(self, product_id: str) -> list[Scan]:
+        async with self.session_factory() as session:
+            rows = await session.scalars(select(ScanRunModel).where(
+                ScanRunModel.product_id == product_id
+            ).order_by(ScanRunModel.finished_at.desc(), ScanRunModel.id.desc()))
+            return [_to_scan(row) for row in rows]
+
+    async def latest_for_products(self, product_ids: list[str], *, reliable_only: bool = False) -> dict[str, Scan]:
+        if not product_ids:
+            return {}
+        table = ScanRunModel
+        rank = func.row_number().over(
+            partition_by=table.product_id, order_by=(table.finished_at.desc(), table.id.desc())
+        )
+        query = select(table.id, rank.label("position")).where(table.product_id.in_(product_ids))
+        if reliable_only:
+            query = query.where(table.status.in_([ProductScanStatus.HEALTHY.value, ProductScanStatus.INVENTORY_RISK.value]))
+        ranked = query.subquery()
+        async with self.session_factory() as session:
+            rows = await session.scalars(select(table).join(ranked, table.id == ranked.c.id).where(ranked.c.position == 1))
+            return {row.product_id: _to_scan(row) for row in rows}
+
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
         self.session_factory = session_factory
 
@@ -199,6 +237,14 @@ class SqlAlchemyScanRepository:
 
 
 class SqlAlchemyAlertRepository:
+    async def evidence_transitions(self) -> list[dict]:
+        table = AlertTransitionModel
+        async with self.session_factory() as session:
+            rows = await session.execute(select(
+                table.alert_id, table.from_status, table.to_status, table.scan_id, table.created_at,
+            ).order_by(table.id))
+            return [dict(row) for row in rows.mappings()]
+
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
         self.session_factory = session_factory
 
@@ -276,12 +322,12 @@ class SqlAlchemyAlertRepository:
                 await session.delete(record)
         return len(records)
 
-    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
+    async def list_archived(self, *, limit: int | None = 100) -> list[AlertArchive]:
         async with self.session_factory() as session:
             records = await session.scalars(
                 select(AlertArchiveModel)
                 .order_by(AlertArchiveModel.archived_at.desc(), AlertArchiveModel.id.desc())
-                .limit(max(0, limit))
+                .limit(None if limit is None else max(0, limit))
             )
             return [_to_archive(record) for record in records]
 

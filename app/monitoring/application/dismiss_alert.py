@@ -29,11 +29,13 @@ class DismissAlert:
             raise ValueError("resolved alert cannot be dismissed")
         previous = alert.status
         alert.status = AlertStatus.DISMISSED
+        closed_at = datetime.now(timezone.utc).isoformat()
         alert.metadata.update({
             "resolution_reason": request.reason,
             "resolution_note": request.note,
             "resolved_by": request.operator,
-            "resolved_at": datetime.now(timezone.utc).isoformat(),
+            "resolved_at": closed_at,
+            "closed_at": closed_at,
         })
         await self.alerts.save(alert)
         await record_alert_transition(

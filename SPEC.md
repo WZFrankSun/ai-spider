@@ -84,7 +84,7 @@ real 模式启动前执行 preflight 校验（`validate_real_prerequisites`）�
 | `MONITORING_MAX_CONCURRENCY` | `3` | 并发上限 |
 | `MONITORING_SCAN_TIMEOUT_SECONDS` | `120` | 单商品超时 |
 
-**告警归档与证据保留**（M10、M12）
+**告警归档、证据保留与每日维护**
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
@@ -93,7 +93,8 @@ real 模式启动前执行 preflight 校验（`validate_real_prerequisites`）�
 | `MONITORING_ALERT_RETENTION_HOURS` | `12` | 终结告警保留期（小时）|
 | `MONITORING_ARTIFACT_CLEANUP_ENABLED` | `false` | 证据清理任务开关 |
 | `MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS` | `3600` | 清理间隔 |
-| `MONITORING_ARTIFACT_RETENTION_DAYS` | `3` | 异常证据保留天数 |
+| `MONITORING_ARTIFACT_RETENTION_DAYS` | `3` | 技术故障证据保留天数 |
+| `MONITORING_DAILY_MAINTENANCE_ENABLED` | `false` | 每日归档、证据清理及历史清理；启用后取代两个独立维护循环 |
 
 **服务监听与认证**（M15、M16）
 
@@ -894,18 +895,20 @@ candidate.relative_to(root)   # 越界则 404
 
 ### 17.1 图片保留
 
-`artifacts` 是证据索引，按 `artifact_root` 存相对路径。清理任务由 `MONITORING_ARTIFACT_CLEANUP_ENABLED` 独立控制，默认关闭；检查间隔由 `MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS` 配置，默认 3600 秒。
+`artifacts` 是证据索引，按 `artifact_root` 存相对路径。首页展示最新已完成扫描。最新结果为技术故障时，同时显示上一次可靠结论及时间。
 
 | 记录类型 | 删除条件 |
 |---|---|
-| `healthy` | 同一商品下一轮巡检已完成，清理时删除其较早的健康证据 |
-| `inventory_risk` / `technical_failure` | 达到 `MONITORING_ARTIFACT_RETENTION_DAYS`（默认 3 天），且商品没有活动告警 |
+| `healthy` | 同一商品下一轮结果和所需截图均已持久化且可用后，旧健康图可清理 |
+| `inventory_risk` | 活动告警保护首末两组；终结后继续保护 168 小时，同期保护确认恢复的健康图 |
+| `technical_failure` | 每个商品保留最近一组可用故障图，默认满 72 小时可清理 |
+| 配送诊断 | 独立目录按尝试管理；结果落库后回收成功过程图，每个商品最近可用失败现场保留 72 小时 |
 
 页面支持手动删除单张已入索引的证据，确认后调用 `DELETE /api/artifacts/{artifact_id}`。删除文件后保留索引并记录 `deleted_at`，原截图接口返回 404。
 
-历史未索引 PNG 不参与定时清理。一次性命令 `python -m app.monitoring.entrypoints.purge_legacy_artifacts` 默认 dry-run，按文件修改时间报告超期文件数和字节数。实际删除须显式传 `--execute`。
+历史未索引 PNG 由 `python -m app.monitoring.entrypoints.purge_legacy_artifacts --dry-run` 单独预览，排除图片索引及扫描仍引用的路径。实际删除须确认范围后显式传 `--execute`。
 
-删除图片**不删除**告警与巡检的结构化记录。
+每日维护依次归档终结告警、清理图片及到期数据库历史。终结告警按终结时间满 168 小时后可清理。扫描和已结束批次按完成时间满 168 小时后可清理。每件商品最新扫描、最近可靠结论、受保护告警证据和仍有效的批次引用延长保留。维护默认关闭，可用 `python -m app.monitoring.entrypoints.preview_maintenance --dry-run` 查看业务库、目录、候选数量、预计释放字节以及待核查记录。启用前确认删除范围、备份候选数据和文件并验证可恢复。开启维护不会启动定时扫描。
 
 ### 17.2 Cookie
 

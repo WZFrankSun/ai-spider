@@ -3,6 +3,7 @@ from __future__ import annotations
 from asyncio import CancelledError
 
 from app.monitoring.application.alert_transitions import record_alert_transition
+from app.monitoring.application.delivery_diagnostics import diagnostic_round
 from app.monitoring.application.ports import (
     AlertRepository,
     ProductRepository,
@@ -39,6 +40,8 @@ class VerifyAlert:
             if product is None:
                 raise KeyError(f"unknown product: {alert.product_id}")
             previous = alert.status
+            alert.metadata.pop("closed_at", None)
+            alert.metadata.pop("recovery_scan_id", None)
             alert.status = AlertStatus.PENDING_VERIFICATION
             await self.alerts.save(alert)
             await record_alert_transition(
@@ -48,16 +51,19 @@ class VerifyAlert:
             product.status = ProductScanStatus.SCANNING
             try:
                 await self.products.save(product)
-                observation = await self.scanner.scan(product)
+                with diagnostic_round() as diagnostics:
+                    observation = await self.scanner.scan(product)
                 product.status = observation.status
                 scan = _make_scan(product, observation)
                 await self.scans.add(scan)
                 if can_resolve_alert(alert, observation):
                     alert.status = AlertStatus.RESOLVED
+                    alert.metadata.update(recovery_scan_id=scan.id, closed_at=scan.finished_at.isoformat())
                     reason = "复查确认加购入口恢复"
                 elif observation.status == ProductScanStatus.INVENTORY_RISK:
                     alert.status = AlertStatus.REOPENED
                     alert.failure_count += 1
+                    alert.metadata["latest_risk_scan_id"] = scan.id
                     reason = "复查仍未恢复"
                 else:
                     alert.status = AlertStatus.PENDING_VERIFICATION
@@ -68,6 +74,7 @@ class VerifyAlert:
                     self.alerts, alert, previous=AlertStatus.PENDING_VERIFICATION,
                     reason=reason, operator="system", scan_id=scan.id,
                 )
+                diagnostics.persisted(product.id, scan.id)
                 return alert
             except (Exception, CancelledError):
                 product.status = ProductScanStatus.TECHNICAL_FAILURE

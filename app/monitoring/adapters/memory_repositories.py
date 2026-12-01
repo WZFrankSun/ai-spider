@@ -3,9 +3,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app.monitoring.application.ports import ArtifactMetadata, ArtifactRecord, ArtifactRef, DuplicateProductError
-from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, Scan
+from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, ProductScanStatus, Scan
 from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
 
 
@@ -49,6 +50,42 @@ class MemoryScanBatchRepository:
             await self.finish(batch.id, finished_at, error_message)
 
 
+class MemoryHistoryRepository:
+    def __init__(self, scans, alerts, batches, artifacts):
+        self.scans = scans
+        self.alerts = alerts
+        self.batches = batches
+        self.artifacts = artifacts
+
+    async def cleanup_history(self, planner, *, dry_run):
+        from app.monitoring.application.history_cleanup import HistoryReport, HistorySnapshot
+
+        snapshot = HistorySnapshot(
+            self.scans._scans, list(self.alerts._alerts.values()), self.alerts._archives,
+            [dict(row, id=i) for i, row in enumerate(self.alerts.transitions)],
+            list(self.batches.batches.values()),
+            [(key, product, item.scan_id) for key, items in self.batches.items.items()
+             for product, item in items.items()], list(self.artifacts._records.values()),
+        )
+        plan = planner(snapshot)
+        if dry_run:
+            return HistoryReport(plan.counts, dict.fromkeys(plan.ids, 0), plan.protected, plan.review)
+        ids = plan.ids
+        # 此段没有挂起点，内存仓储的使用方只会看到整个批次更新后的状态。
+        for key in ids["scan_batches"]:
+            del self.batches.items[key]
+            del self.batches.batches[key]
+        for key in ids["alerts"]:
+            del self.alerts._alerts[key]
+        self.alerts._archives[:] = [row for row in snapshot.archives if row.id not in ids["alert_archives"]]
+        self.alerts.transitions[:] = [row for i, row in enumerate(self.alerts.transitions)
+                                     if i not in ids["alert_transitions"]]
+        self.scans._scans[:] = [row for row in snapshot.scans if row.id not in ids["scan_runs"]]
+        for key in ids["artifacts"]:
+            del self.artifacts._records[key]
+        return HistoryReport(plan.counts, plan.counts, plan.protected, plan.review)
+
+
 class MemoryArtifactRepository:
     def __init__(self):
         self._records: dict[str, ArtifactRecord] = {}
@@ -73,6 +110,9 @@ class MemoryArtifactRepository:
 
     async def get(self, artifact_id: str) -> ArtifactRecord | None:
         return self._records.get(artifact_id)
+
+    async def for_filenames(self, filenames: set[str]) -> list[ArtifactRecord]:
+        return [record for record in self._records.values() if Path(record.path).name.lower() in filenames]
 
     async def list_all(self) -> list[ArtifactRecord]:
         return list(self._records.values())
@@ -131,6 +171,32 @@ class MemoryProductRepository:
 
 
 class MemoryScanRepository:
+    async def screenshot_paths(self, filenames: set[str]) -> list[str]:
+        return [
+            path for scan in self._scans
+            for path in (scan.observation.full_screenshot_path, scan.observation.roi_screenshot_path)
+            if path and Path(path).name.lower() in filenames
+        ]
+
+    async def get(self, scan_id: str) -> Scan | None:
+        return next((scan for scan in self._scans if scan.id == scan_id), None)
+
+    async def list_for_product(self, product_id: str) -> list[Scan]:
+        return [scan for scan in self._scans if scan.product_id == product_id]
+
+    async def latest_for_products(self, product_ids: list[str], *, reliable_only: bool = False) -> dict[str, Scan]:
+        wanted = set(product_ids)
+        latest = {}
+        for scan in self._scans:
+            if scan.product_id not in wanted:
+                continue
+            if reliable_only and scan.status not in (ProductScanStatus.HEALTHY, ProductScanStatus.INVENTORY_RISK):
+                continue
+            previous = latest.get(scan.product_id)
+            if previous is None or (scan.finished_at, scan.id) > (previous.finished_at, previous.id):
+                latest[scan.product_id] = scan
+        return latest
+
     def __init__(self):
         self._scans: list[Scan] = []
 
@@ -146,6 +212,9 @@ class MemoryScanRepository:
 
 
 class MemoryAlertRepository:
+    async def evidence_transitions(self) -> list[dict]:
+        return deepcopy(self.transitions)
+
     def __init__(self):
         self._alerts: dict[str, Alert] = {}
         self._archives: list[AlertArchive] = []
@@ -176,6 +245,7 @@ class MemoryAlertRepository:
         self.transitions.append({
             "alert_id": alert.id, "from_status": from_status, "to_status": alert.status.value,
             "reason": reason, "operator": operator, "scan_id": scan_id,
+            "created_at": datetime.now(timezone.utc),
         })
 
     async def list_all(self) -> list[Alert]:
@@ -200,7 +270,7 @@ class MemoryAlertRepository:
             ):
                 continue
             snapshots.append(AlertArchive(
-                id=len(self._archives) + len(snapshots) + 1, alert_id=current.id,
+                id=max((row.id for row in self._archives), default=0) + len(snapshots) + 1, alert_id=current.id,
                 type=current.type, status=current.status, product_id=current.product_id,
                 failure_count=current.failure_count, operator_note=current.operator_note,
                 metadata=deepcopy(current.metadata), created_at=current.created_at,
@@ -211,8 +281,8 @@ class MemoryAlertRepository:
             del self._alerts[snapshot.alert_id]
         return len(snapshots)
 
-    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
-        return deepcopy(self._archives[::-1][:max(0, limit)])
+    async def list_archived(self, *, limit: int | None = 100) -> list[AlertArchive]:
+        return deepcopy(self._archives[::-1][:None if limit is None else max(0, limit)])
 
     async def delete(self, alert_ids: list[str]) -> int:
         return sum(self._alerts.pop(alert_id, None) is not None for alert_id in set(alert_ids))

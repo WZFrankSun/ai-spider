@@ -4,7 +4,7 @@ from typing import Literal
 
 from .models import ProductScanStatus
 
-BatchStatus = Literal["running", "finished", "failed"]
+BatchStatus = Literal["queued", "running", "finished", "failed"]
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,8 @@ class ScanBatch:
     finished_at: datetime | None = None
     error_code: str | None = None
     error_message: str | None = None
+    queued_at: datetime | None = None
+    requested_product_ids: list[str] | None = None
 
     def record(self, item: ScanBatchItem) -> None:
         self.finished_count += 1

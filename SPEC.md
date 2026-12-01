@@ -693,7 +693,7 @@ POST /api/scan-runs
 
 GET /api/scan-runs/{task_id}
   → 200 {"success": true, "data": {
-          "task_id": "...", "status": "running|finished|failed",
+          "task_id": "...", "status": "queued|running|finished|failed",
           "total": 109, "finished_count": 42,
           "healthy": 30, "inventory_risk": 8, "technical_failure": 4,
           "failed_product_ids": [...], "requested_by": "workbuddy",
@@ -705,6 +705,8 @@ GET /api/scan-runs/{task_id}
 `task_id` 是 `uuid4().hex`（32 位十六进制），不用递增序号——序号会泄露业务量，且跨实例不唯一。
 
 **`include_items` 查询参数**：`all` 返回全部明细，`false` 不返回明细，省略时返回前 200 条。
+
+前端提交本站全量或勾选商品时发送 `enqueue_if_busy: true`。已有批次时，服务返回 `queued`，保存待扫商品清单，并在当前批次结束后自动接续。`GET /api/scan-runs/queue` 返回运行中与等待中的批次摘要，供侧栏在刷新后恢复。服务重启会将中断的运行批次标为失败并保留已有明细，然后继续等待中的批次。未指定该参数的调用继续在忙碌时收到 409。
 
 **`product_ids` 为空表示全量巡检**；指定时只扫这些商品，不存在或不支持扫描的商品直接返回 `400`，不进批次。
 

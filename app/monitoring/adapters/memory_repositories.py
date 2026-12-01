@@ -34,6 +34,21 @@ class MemoryScanBatchRepository:
     async def running_id(self) -> str | None:
         return next((batch.id for batch in self.batches.values() if batch.status == "running"), None)
 
+    async def list_pending(self) -> list[ScanBatch]:
+        pending = [row for row in self.batches.values() if row.status == "queued"]
+        return deepcopy(sorted(pending, key=lambda row: (row.queued_at or row.started_at, row.id)))
+
+    async def claim_next(self, now: datetime) -> ScanBatch | None:
+        if await self.has_running():
+            return None
+        pending = await self.list_pending()
+        if not pending:
+            return None
+        row = self.batches[pending[0].id]
+        row.status = "running"
+        row.started_at = now
+        return deepcopy(row)
+
     async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
         batch, items = self.batches[task_id], self.items[task_id]
         if batch.status == "running" and item.product_id not in items:

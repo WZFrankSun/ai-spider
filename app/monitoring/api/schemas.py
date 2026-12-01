@@ -18,6 +18,7 @@ class ScanBatchRequest(BaseModel):
 
     product_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = None
     requested_by: str = Field(default="", max_length=120)
+    enqueue_if_busy: bool = False
 
 
 class ProductBatchDeleteRequest(BaseModel):

@@ -84,6 +84,8 @@
     .filters label input[type="checkbox"] { width:auto; }
     .scan-selected:disabled { background:#e5e9ec; color:#526274; opacity:1; cursor:not-allowed; }
     .scan-selected:not(:disabled) { background:#18794e; color:white; border-color:#18794e; }
+    .pending-batches { display:grid; gap:4px; }
+    .pending-batches button { background:#fff7e2; color:#704900; }
     .batch-result { padding:9px 12px; background:#e9f4f4; border-radius:7px; margin-bottom:10px; }
     @media (max-width:760px) {
       main { grid-template-columns:minmax(0,1fr); gap:10px; padding-inline:10px; }
@@ -107,6 +109,7 @@
       <button type="button" data-view="entry" data-real-only hidden>商品录入</button>
       <button type="button" data-view="manage" data-real-only hidden>商品管理</button>
       <button type="button" id="batch-sidebar" hidden></button>
+      <div id="pending-batches" class="pending-batches" hidden></div>
     </nav>
     <div class="workspace-content">
     <section id="entry-view" hidden>
@@ -317,6 +320,7 @@
     let currentView = 'scan';
     let todayOnly = false;
     let batch = null;
+    let activeQueue = [];
     let batchSubmitting = false;
     let batchCountry = '';
     function dayKey(value = new Date()) {
@@ -354,10 +358,12 @@
       const selected = byId('scan-selected');
       const station = stationProducts();
       const country = byId('country-filter').value;
-      const busy = batchSubmitting || batch?.status === 'running';
+      const activeStation = activeQueue.find(row => row.country === country);
+      const busy = batchSubmitting;
       all.hidden = country === 'all';
-      all.disabled = busy || !station.length;
-      all.textContent = `扫描${marketNames[country] || country}站全部 ${station.length} 件`;
+      all.disabled = busy || !!activeStation || !station.length;
+      const verb = activeQueue.length && !activeStation ? '排队扫描' : '扫描';
+      all.textContent = `${verb}${marketNames[country] || country}站全部 ${station.length} 件`;
       selected.hidden = !scanSelection;
       selected.disabled = busy || !scanSelected.size;
       selected.textContent = scanSelected.size ? `扫描所选 ${scanSelected.size} 件` : '扫描所选';
@@ -371,9 +377,11 @@
       byId('scan-count').textContent = `显示 ${visible.length} 件`;
       const elsewhere = country !== 'all' && batchCountry !== 'all' && country !== batchCountry;
       const notice = byId('batch-notice');
-      notice.hidden = !elsewhere || batch?.status !== 'running';
-      notice.textContent = notice.hidden ? '' : `${marketNames[batchCountry] || batchCountry}站批次仍在运行，可在侧栏查看进度。完成后可发起本站扫描。`;
-      byId('batch-result').hidden = !batch || elsewhere;
+      const waiting = activeStation?.status === 'queued';
+      notice.hidden = !waiting && (!elsewhere || batch?.status !== 'running');
+      notice.textContent = waiting ? `本站等待中 · 第 ${activeStation.queue_position} 位，轮到后自动开始`
+        : notice.hidden ? '' : `${marketNames[batchCountry] || batchCountry}站正在扫描，提交本站后会自动排队。`;
+      byId('batch-result').hidden = !batch || elsewhere || batch.status === 'queued';
 
     }
     let historyProductId = null;
@@ -959,12 +967,20 @@
       rememberedBatch = {taskId, country};
       try { localStorage.setItem('monitoring.batch', JSON.stringify(rememberedBatch)); } catch {}
     }
+    function queueName(country) {
+      return !country || country === 'all' ? '所选商品' : (marketNames[country] || country) + '站';
+    }
     function showBatch() {
+      const waiting = activeQueue.filter(row => row.status === 'queued');
+      const pending = byId('pending-batches');
+      pending.hidden = !waiting.length;
+      pending.innerHTML = waiting.map(row => `<button type="button" data-queue-market="${esc(row.country || 'all')}">
+        ${esc(queueName(row.country))} 等待中 · 第 ${row.queue_position} 位 · ${row.total} 件</button>`).join('');
       const side = byId('batch-sidebar');
       const result = byId('batch-result');
-      side.hidden = !batch;
+      side.hidden = !batch || batch.status === 'queued';
       if (batch) {
-        const name = batchCountry === 'all' ? '所选商品' : (marketNames[batchCountry] || batchCountry) + '站';
+        const name = queueName(batchCountry);
         const state = { running:'扫描中', finished:'扫描完成', failed:'扫描中断' }[batch.status] || batch.status;
         side.textContent = `${name} ${state} · ${batch.finished_count || 0}/${batch.total}`;
         result.textContent = `${side.textContent} · 健康 ${batch.healthy || 0} · 库存风险 ${batch.inventory_risk || 0} · 技术故障 ${batch.technical_failure || 0}${batch.error_message ? ' · ' + batch.error_message : ''}`;
@@ -977,17 +993,25 @@
       window.clearTimeout(batchTimer);
       try {
         const requestBatch = rememberedBatch;
-        const taskId = await json('/api/scan-runs') || requestBatch?.taskId;
-        if (taskId && !batchSubmitting && (batch?.task_id !== taskId || batch.status === 'running')) {
+        const queue = await json('/api/scan-runs/queue');
+        if (batchSubmitting || rememberedBatch !== requestBatch) return;
+        activeQueue = queue;
+        const running = queue.find(row => row.status === 'running');
+        const taskId = running?.task_id || requestBatch?.taskId;
+        if (taskId && (batch?.task_id !== taskId || ['running', 'queued'].includes(batch.status))) {
           const next = await json('/api/scan-runs/' + encodeURIComponent(taskId) + '?include_items=false');
           if (batchSubmitting || rememberedBatch !== requestBatch) return;
-          const finished = (!batch || batch.task_id !== taskId || batch.status === 'running') && next.status !== 'running';
+          const changed = !batch || batch.task_id !== taskId || batch.status !== next.status;
           batch = next;
-          batchCountry = rememberedBatch?.taskId === taskId ? rememberedBatch.country : 'all';
-          if (next.status === 'running' && rememberedBatch?.taskId !== taskId) rememberBatch(taskId, batchCountry);
+          batchCountry = running?.country || (requestBatch?.taskId === taskId ? requestBatch.country : 'all');
+          if (running && requestBatch?.taskId !== taskId &&
+              !queue.some(row => row.task_id === requestBatch?.taskId)) {
+            rememberBatch(taskId, batchCountry);
+          }
           showBatch();
-          if (finished) await refreshAfterAction();
-          else if (next.status === 'running') await render();
+          if (changed || next.status === 'running') await render();
+        } else {
+          showBatch();
         }
       } catch (error) {
         if (error.status === 404) {
@@ -998,21 +1022,26 @@
         }
       } finally {
         pollingBatch = false;
-        batchTimer = window.setTimeout(pollBatch, batch?.status === 'running' ? 2000 : 5000);
+        batchTimer = window.setTimeout(pollBatch, activeQueue.length || batch?.status === 'running' ? 2000 : 5000);
       }
     }
     async function startBatch(ids, country, all) {
-      if (!ids.length || batchSubmitting || batch?.status === 'running') return;
+      if (!ids.length || batchSubmitting) return;
       if (all && !window.confirm(`扫描${marketNames[country] || country}站全部 ${ids.length} 件商品？`)) return;
       batchSubmitting = true;
       showBatch();
       try {
         const accepted = await json('/api/scan-runs', {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({product_ids:ids}),
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({product_ids:ids, enqueue_if_busy:true}),
         });
+        activeQueue = [...activeQueue, {...accepted, country,
+          queue_position: activeQueue.filter(row => row.status === 'queued').length + 1}];
         rememberBatch(accepted.task_id, country);
-        batch = accepted;
-        batchCountry = country;
+        if (accepted.status === 'running' || !batch) {
+          batch = accepted;
+          batchCountry = country;
+        }
+        if (accepted.status === 'queued') showToast('已加入队列，轮到后自动开始扫描', 'success');
         scanSelected.clear();
         scanSelection = false;
         renderScan();
@@ -1026,7 +1055,17 @@
     }
     byId('scan-all').onclick = () => startBatch(stationProducts().map(p => p.id), byId('country-filter').value, true);
     byId('scan-selected').onclick = () => startBatch([...scanSelected], byId('country-filter').value, false);
-    byId('batch-sidebar').onclick = () => switchView('scan');
+    function showStation(country) {
+      switchView('scan');
+      clearScanFilters();
+      byId('country-filter').value = country;
+      renderScan();
+    }
+    byId('batch-sidebar').onclick = () => showStation(batchCountry);
+    byId('pending-batches').addEventListener('click', event => {
+      const button = event.target.closest('[data-queue-market]');
+      if (button) showStation(button.dataset.queueMarket);
+    });
     render().catch(error => { showToast(errorMessage(error), 'error'); });
     pollBatch();
   </script>

@@ -4,6 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.dialects.mysql import DATETIME
 
 
 class Base(DeclarativeBase):
@@ -26,6 +27,8 @@ class ScanBatchModel(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True).with_variant(DATETIME(fsp=6), "mysql"))
+    requested_product_ids: Mapped[list[str] | None] = mapped_column(JSON)
 
 
 class ScanBatchItemModel(Base):

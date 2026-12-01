@@ -111,3 +111,11 @@ class ScanBatchResponse(ScanBatchAccepted):
     error_code: str | None
     error_message: str | None
     items: list[ScanBatchItem]
+    queued_at: datetime | None = None
+
+
+class ScanQueueItem(ScanBatchAccepted):
+    country: str | None
+    queue_position: int | None
+    finished_count: int
+    queued_at: datetime | None

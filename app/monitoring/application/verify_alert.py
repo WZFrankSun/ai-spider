@@ -3,6 +3,7 @@ from __future__ import annotations
 from asyncio import CancelledError
 
 from app.monitoring.application.alert_transitions import record_alert_transition
+from app.monitoring.application.delivery_diagnostics import diagnostic_round
 from app.monitoring.application.ports import (
     AlertRepository,
     ProductRepository,
@@ -50,7 +51,8 @@ class VerifyAlert:
             product.status = ProductScanStatus.SCANNING
             try:
                 await self.products.save(product)
-                observation = await self.scanner.scan(product)
+                with diagnostic_round() as diagnostics:
+                    observation = await self.scanner.scan(product)
                 product.status = observation.status
                 scan = _make_scan(product, observation)
                 await self.scans.add(scan)
@@ -72,6 +74,7 @@ class VerifyAlert:
                     self.alerts, alert, previous=AlertStatus.PENDING_VERIFICATION,
                     reason=reason, operator="system", scan_id=scan.id,
                 )
+                diagnostics.persisted(product.id, scan.id)
                 return alert
             except (Exception, CancelledError):
                 product.status = ProductScanStatus.TECHNICAL_FAILURE

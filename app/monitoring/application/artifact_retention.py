@@ -1,58 +1,128 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Iterable
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from stat import S_ISREG
 
-from app.monitoring.application.ports import ArtifactRecord, ArtifactStore
+from PIL import Image
+
+from app.monitoring.application.evidence_links import alert_protections, evidence_path, match_scan_evidence, utc
 
 
-class ArtifactRetentionService:
-    def __init__(self, store: ArtifactStore, retention_days: int = 3):
-        if retention_days < 1:
-            raise ValueError("retention_days must be at least 1")
-        self.store = store
-        self.retention_days = retention_days
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    reasons: tuple[str, ...]
+    relative_path: str = ""
+    size: int = 0
 
-    async def cleanup(
-        self,
-        records: Iterable[ArtifactRecord],
-        *,
-        now: datetime | None = None,
-        completed_health_artifact_ids: set[str] | None = None,
-        active_product_ids: set[str] | None = None,
-    ) -> list[str]:
-        current_time = now or datetime.now(timezone.utc)
-        if current_time.tzinfo is None:
-            current_time = current_time.replace(tzinfo=timezone.utc)
-        health_ids = completed_health_artifact_ids or set()
-        deleted: list[str] = []
-        for record in records:
-            if self._should_delete(
-                record,
-                current_time,
-                health_ids,
-                active_product_ids or set(),
-            ):
-                await self.store.delete(record.path)
-                deleted.append(record.artifact_id)
-        return deleted
 
-    def _should_delete(
-        self,
-        record: ArtifactRecord,
-        now: datetime,
-        completed_health_ids: set[str],
-        active_product_ids: set[str],
-    ) -> bool:
+def usable_image(path):
+    try:
+        with Image.open(path, formats=["PNG"]) as image:
+            image.verify()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return False
+    return True
+
+
+def plan_retention(root: Path, records, scans, alerts, transitions, locked, now, retention_days):
+    by_id = {scan.id: scan for scan in scans}
+    links = match_scan_evidence(root, scans, records)
+    protections = alert_protections(alerts, transitions, by_id, now)
+    decisions = {}
+    linked = defaultdict(list)
+    paths = defaultdict(dict)
+    file_info = {}
+    for record in records:
         if record.deleted_at is not None:
-            return False
-        if record.scan_status == "healthy":
-            return record.artifact_id in completed_health_ids
-        if record.scan_status not in ("inventory_risk", "technical_failure"):
-            return False
-        if record.product_id in active_product_ids:
-            return False
-        created_at = record.created_at
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        return created_at <= now - timedelta(days=self.retention_days)
+            continue
+        key = record.artifact_id
+        if record.product_id not in locked:
+            decisions[key] = Decision("protect", ("product_busy",))
+            continue
+        path = evidence_path(root, record.path)
+        scan = by_id.get(links.get(key))
+        if path is None or scan is None or record.scan_status != scan.status.value:
+            decisions[key] = Decision("review", ("unsafe_or_unlinked",))
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            info = None
+        except OSError:
+            decisions[key] = Decision("review", ("file_unreadable",))
+            continue
+        if info and not S_ISREG(info.st_mode):
+            decisions[key] = Decision("review", ("invalid_file",))
+            continue
+        size = info.st_size if info else 0
+        file_info[key] = (path.relative_to(root).as_posix(), size)
+        if size:
+            paths[scan.id][record.artifact_type] = path
+        linked[scan.id].append(record)
+
+    by_product = defaultdict(list)
+    for scan in scans:
+        by_product[scan.product_id].append(scan)
+    needs_validation = {max(history, key=lambda scan: (utc(scan.finished_at), scan.id)).id
+                        for history in by_product.values()}
+    needs_validation.update(last for _, _, last in protections.risk_ranges)
+    complete = set()
+    for scan in scans:
+        if scan.id not in needs_validation and scan.status.value != "technical_failure":
+            continue
+        expected = {"full", "roi"}
+        if scan.status.value == "technical_failure":
+            expected = {kind for kind in expected if getattr(scan.observation, f"{kind}_screenshot_path")}
+        if expected and expected <= paths[scan.id].keys() and all(usable_image(paths[scan.id][k]) for k in expected):
+            complete.add(scan.id)
+
+    ranges = defaultdict(list)
+    for product, first, last in protections.risk_ranges:
+        ranges[product].append((by_id[first], by_id[last]))
+
+    for product, history in by_product.items():
+        history.sort(key=lambda scan: (utc(scan.finished_at), scan.id))
+        latest = history[-1]
+        failures = [scan for scan in history if scan.status.value == "technical_failure" and scan.id in complete]
+        latest_failure = failures[-1] if failures else None
+        for scan in history:
+            group = linked.get(scan.id)
+            if not group:
+                continue
+            reasons = set(protections.protected_scans.get(scan.id, ()))
+            status = scan.status.value
+            action = "delete"
+            if product in protections.review_products and status in {"healthy", "inventory_risk"}:
+                action = "review"
+                reasons.add("uncertain_alert")
+            elif status == "healthy":
+                if scan.id == latest.id or latest.id not in complete or utc(scan.finished_at) == utc(latest.finished_at):
+                    reasons.add("latest_or_incomplete_replacement")
+            elif status == "inventory_risk":
+                belongs = False
+                for first, last in ranges[product]:
+                    if scan.id in {first.id, last.id} or utc(first.finished_at) < utc(scan.finished_at) < utc(last.finished_at):
+                        belongs = True
+                        if last.id in protections.protected_scans and last.id not in complete:
+                            reasons.add("incomplete_risk_replacement")
+                if not belongs and not reasons:
+                    action = "review"
+                    reasons.add("unknown_risk_episode")
+            elif status == "technical_failure":
+                captured = max(utc(record.created_at) for record in group)
+                expired = captured <= utc(now) - timedelta(days=retention_days)
+                if not expired and (latest_failure is None or utc(scan.finished_at) >= utc(latest_failure.finished_at)):
+                    reasons.add("latest_failure")
+            else:
+                action = "review"
+                reasons.add("unknown_status")
+            if reasons and action == "delete":
+                action = "protect"
+            for record in group:
+                decisions[record.artifact_id] = Decision(action, tuple(sorted(reasons)) or ("obsolete_evidence",),
+                                                        *file_info[record.artifact_id])
+    return decisions

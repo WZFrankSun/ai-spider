@@ -31,6 +31,7 @@ from app.monitoring.adapters.mysql.repositories import (
 )
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
+from app.monitoring.application.delivery_diagnostics import DeliveryDiagnosticStore
 from app.monitoring.application.phrase_matching import JsonPhraseSetLoader
 from app.monitoring.application.real_observation import RealObservationFactory
 from app.monitoring.application.scan_batches import ScanBatches
@@ -124,6 +125,7 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
         container.artifact_cleanup = ArtifactCleanup(
             artifacts, alerts, artifact_store, scans=scans,
             retention_days=config.artifact_retention_days,
+            diagnostics=DeliveryDiagnosticStore(config.artifact_root.parent / "delivery-diagnostics"),
             coordinator=container.scan_product.coordinator,
         )
     return container

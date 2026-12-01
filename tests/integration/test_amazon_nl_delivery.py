@@ -103,9 +103,8 @@ class NetherlandsDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.error_code, ScanErrorCode.DELIVERY_REGION_UNVERIFIED)
                     self.assertIsNone(result.roi_screenshot_path)
                     observation_factory.assert_not_called()
-                    self.assertTrue(
-                        (Path(folder) / "delivery/NL/amazon/NL-fixture/delivery_failed.png").is_file()
-                    )
+                    failed = (Path(folder) / "delivery/attempts-v1").glob("*/*/delivery_failed.png")
+                    self.assertEqual(len(list(failed)), 1)
                     return
 
                 self.assertEqual(result.status, ProductScanStatus.HEALTHY, result.error_message)

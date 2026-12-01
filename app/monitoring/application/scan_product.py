@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from time import time_ns
 
 from app.monitoring.application.alert_transitions import record_alert_transition
+from app.monitoring.application.delivery_diagnostics import diagnostic_round
 from app.monitoring.application.ports import (
     AlertRepository,
     ProductRepository,
@@ -87,18 +88,20 @@ class ScanProduct:
             try:
                 await self.products.save(product)
                 started_at = datetime.now(timezone.utc)
-                observation = await scan_with_retry(
-                    self.scanner,
-                    product,
-                    attempts=self.retry_attempts,
-                    backoff_seconds=self.retry_backoff_seconds,
-                )
+                with diagnostic_round() as diagnostics:
+                    observation = await scan_with_retry(
+                        self.scanner,
+                        product,
+                        attempts=self.retry_attempts,
+                        backoff_seconds=self.retry_backoff_seconds,
+                    )
                 observation.started_at = started_at
                 product.status = observation.status
                 scan = _make_scan(product, observation)
                 await self.scans.add(scan)
                 alert = await self._apply_alert_policy(product, observation, scan.id)
                 await self.products.save(product)
+                diagnostics.persisted(product.id, scan.id)
                 return ScanSummary(product=product, scan=scan, observation=observation, alert=alert)
             except (Exception, CancelledError):
                 product.status = ProductScanStatus.TECHNICAL_FAILURE

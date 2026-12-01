@@ -2,6 +2,7 @@ import io
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 
 from PIL import Image, ImageDraw
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -149,6 +150,7 @@ class RealScanFlowTests(unittest.IsolatedAsyncioTestCase):
                 platform_registry=FakeRegistry,
                 observation_factory=observation_factory,
                 artifact_store=LocalArtifactStore(directory),
+                delivery_diagnostic_root=Path(directory) / "diagnostics",
                 roi_profile_loader=FakeRoiLoader(),
             )
             from unittest.mock import AsyncMock

@@ -1,5 +1,6 @@
 import io
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock
 
 from PIL import Image, ImageDraw
@@ -146,6 +147,7 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
         manager = FakeBrowserManager(page, start_error=start_error)
         scanner = PlaywrightScanner(
             browser_manager=manager,
+            delivery_diagnostic_root=self.enterContext(TemporaryDirectory()),
             platform_registry=FakeRegistry,
             observation_factory=observation_factory,
             timeout_ms=1234,
@@ -504,6 +506,7 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
 
         scanner = PlaywrightScanner(
             browser_manager=manager,
+            delivery_diagnostic_root=self.enterContext(TemporaryDirectory()),
             platform_registry=FakeRegistry,
             observation_factory=factory,
             artifact_store=artifact_store,
@@ -529,6 +532,7 @@ class DeliverySetupTests(unittest.IsolatedAsyncioTestCase):
         manager = FakeBrowserManager(page)
         scanner = PlaywrightScanner(
             browser_manager=manager,
+            delivery_diagnostic_root=self.enterContext(TemporaryDirectory()),
             platform_registry=FakeRegistry,
             observation_factory=healthy_observation,
             artifact_store=RecordingArtifactStore(),
@@ -674,7 +678,7 @@ class DeliverySetupTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             scanner.delivery_diagnostic_root = Path(directory)
             error = await scanner._configure_delivery(
-                page, FakeProfile(), self.delivery_product(country="GB"), "SW1A 1AA"
+                page, FakeProfile(), self.delivery_product(country="GB"), "SW1A 1AA", Path(directory)
             )
         if already_correct:
             field.fill.assert_not_awaited()

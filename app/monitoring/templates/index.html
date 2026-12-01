@@ -266,7 +266,7 @@
     let cachedScans = [];
     let historyProductId = null;
     async function render() {
-      const [products, alerts, scans, runtime] = await Promise.all([json('/api/products'), json('/api/alerts'), json('/api/scans'), json('/api/monitoring/status')]);
+      const [products, alerts, runtime] = await Promise.all([json('/api/products'), json('/api/alerts'), json('/api/monitoring/status')]);
       cachedProducts = products;
       document.querySelector('#workspace-tabs').hidden = runtime.mode !== 'real';
       const storeSelect = document.querySelector('#store-filter');
@@ -274,15 +274,7 @@
       const stores = [...new Set(products.map(product => product.store_code).filter(Boolean))].sort();
       storeSelect.innerHTML = '<option value="all">全部</option>' + stores.map(store => `<option>${esc(store)}</option>`).join('');
       if (stores.includes(selectedStore)) storeSelect.value = selectedStore;
-      cachedScans = scans;
       document.querySelector('#mode-value').textContent = `${runtime.mode === 'demo' ? 'Demo 演示' : 'Real 真实输入'} · ${runtime.input_mode}`;
-      const latestScans = new Map();
-      for (const scan of scans) {
-        const previous = latestScans.get(scan.product_id);
-        if (!previous || Date.parse(scan.started_at) > Date.parse(previous.started_at)) {
-          latestScans.set(scan.product_id, scan);
-        }
-      }
       document.querySelector('#summary').innerHTML = [['监控商品', products.length], ['德国', products.filter(p => p.country === 'DE').length], ['意大利', products.filter(p => p.country === 'IT').length], ['法国', products.filter(p => p.country === 'FR').length], ['当前告警', alerts.filter(a => activeAlertStates.has(a.status)).length]].map(([label, value]) => `<div class="card"><div class="muted">${label}</div><div class="metric">${value}</div></div>`).join('');
       const country = document.querySelector('#country-filter')?.value || 'all';
       const filterStatus = document.querySelector('#status-filter')?.value || 'all';
@@ -294,17 +286,22 @@
         (filterStatus === 'all' || p.status === filterStatus) &&
         p.sku.toLowerCase().includes(sku)
       ).map((p, index) => {
-        const scan = latestScans.get(p.id) || {};
+        const scan = p.latest_scan || {};
         const scanning = p.status === 'scanning' || scanStarts.has(p.id);
         const status = scanning ? 'scanning' : p.status;
+        const previous = scan.status && status !== scan.status ? `<div>最近完成：${scanStatus(scan.status, scan)}</div>` : '';
+        const reliable = p.latest_reliable_scan;
+        const confirmed = scan.status === 'technical_failure' ? (reliable
+          ? `<div>上次已确认：${esc(labels[reliable.status])} <time datetime="${esc(reliable.finished_at)}">${esc(new Date(reliable.finished_at).toLocaleString())}</time></div>`
+          : '<div>暂无已确认结果</div>') : '';
         const time = formatScanTime(scan, p.id);
-        return `<tr data-product-id="${esc(p.id)}"><td>${index + 1}</td>${productCells(p, true)}<td>${esc(p.added_by || '未填写')}</td><td class="record-state">${scanStatus(status, scan, 'status-' + p.id)}</td>/* demo:start */<td><div class="demo-result"><select id="result-${esc(p.id)}"><option value="healthy">健康</option><option value="inventory_risk">库存异常</option><option value="technical_failure">技术故障</option></select><button data-operation="demo-result:${esc(p.id)}" onclick="setResult('${esc(p.id)}', this)">设置</button></div></td>/* demo:end */<td class="record-time" data-last-scan="${esc(time.time)}">${esc(time.label)}</td><td class="numeric" data-scan-duration="${esc(time.duration)}">${esc(time.duration)}</td><td class="scan-evidence evidence" data-evidence="${esc(p.id)}">${scanEvidence(scan)}</td><td class="record-actions">${p.can_scan === false ? `<span class="muted" tabindex="0" title="${esc(p.scan_unavailable_reason || '暂未接通 Live 扫描')}">${esc(p.scan_unavailable_reason || '暂未支持')}</span>` : `<button class="primary" data-operation="scan:${esc(p.id)}" onclick="scan('${esc(p.id)}', this)" ${scanning ? 'disabled' : ''}>立即扫描</button>`} <button type="button" data-history-product="${esc(p.id)}">查看历史</button></td></tr>`;
+        return `<tr data-product-id="${esc(p.id)}"><td>${index + 1}</td>${productCells(p, true)}<td>${esc(p.added_by || '未填写')}</td><td class="record-state">${scanStatus(status, scanning ? {} : scan, 'status-' + p.id)}${previous}${confirmed}</td>/* demo:start */<td><div class="demo-result"><select id="result-${esc(p.id)}"><option value="healthy">健康</option><option value="inventory_risk">库存异常</option><option value="technical_failure">技术故障</option></select><button data-operation="demo-result:${esc(p.id)}" onclick="setResult('${esc(p.id)}', this)">设置</button></div></td>/* demo:end */<td class="record-time" data-last-scan="${esc(time.time)}">${esc(time.label)}</td><td class="numeric" data-scan-duration="${esc(time.duration)}">${esc(time.duration)}</td><td class="scan-evidence evidence" data-evidence="${esc(p.id)}">${scanEvidence(scan)}</td><td class="record-actions">${p.can_scan === false ? `<span class="muted" tabindex="0" title="${esc(p.scan_unavailable_reason || '暂未接通 Live 扫描')}">${esc(p.scan_unavailable_reason || '暂未支持')}</span>` : `<button class="primary" data-operation="scan:${esc(p.id)}" onclick="scan('${esc(p.id)}', this)" ${scanning ? 'disabled' : ''}>立即扫描</button>`} <button type="button" data-history-product="${esc(p.id)}">查看历史</button></td></tr>`;
       }).join('');
       const showActive = document.querySelector('#alert-filter').value === 'active';
       const displayedAlerts = alerts.filter(alert => activeAlertStates.has(alert.status) === showActive);
       const productsById = new Map(products.map(product => [product.id, product]));
       document.querySelector('#alerts').innerHTML = displayedAlerts.length ? displayedAlerts.map(a => `<tr><td>${esc(a.type)}</td><td>${esc(productsById.has(a.product_id) ? productLabel(productsById.get(a.product_id)) + ' · ' + productsById.get(a.product_id).country : a.product_id)}</td><td><span class="pill ${statusClass(a.status)}">${labels[a.status] || esc(a.status)}</span></td><td class="numeric">${a.failure_count}</td><td>${!activeAlertStates.has(a.status) ? '—' : `<button data-operation="verify:${esc(a.id)}" onclick="verify('${esc(a.id)}', this)">标记已处理并验证</button>`}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">暂无告警</td></tr>';
-      renderHistory();
+      await refreshHistory();
       for (const button of document.querySelectorAll('[data-operation]')) {
         if (activeOperations.has(button.dataset.operation)) button.disabled = true;
       }
@@ -354,7 +351,8 @@
       };
       const full = evidenceLink('full', '查看页面截图', '删除页面截图');
       const roi = evidenceLink('roi', '查看 ROI', '删除 ROI');
-      return `${phrase}${text}<div>${[full, roi].filter(Boolean).join(' · ') || '<span class="muted">暂无截图</span>'}</div>`;
+      const missing = scan.full_screenshot_path || scan.roi_screenshot_path ? '图片已清理或不可用' : '本次未取得截图';
+      return `${phrase}${text}<div>${[full, roi].filter(Boolean).join(' · ') || `<span class="muted">${scan.scan_id ? missing : '暂无截图'}</span>`}</div>`;
     }
 
     document.addEventListener('click', async event => {
@@ -393,12 +391,27 @@
         <td class="evidence">${scanEvidence(scan)}</td>
       </tr>`).join('') : '<tr><td colspan="10" class="muted">暂无扫描历史</td></tr>';
     }
-    function openProductHistory(event) {
+    async function refreshHistory() {
+      const id = historyProductId;
+      if (id) {
+        const rows = await json('/api/scans?product_id=' + encodeURIComponent(id));
+        if (id !== historyProductId) return;
+        cachedScans = rows;
+      }
+      renderHistory();
+    }
+    async function openProductHistory(event) {
       const button = event.target.closest('[data-history-product]');
       if (!button) return;
       switchView('scan');
       historyProductId = button.dataset.historyProduct;
-      renderHistory();
+      cachedScans = [];
+      try {
+        await refreshHistory();
+      } catch (error) {
+        showToast(errorMessage(error), 'error');
+        return;
+      }
       document.querySelector('#sku-history').scrollIntoView();
     }
     document.querySelector('#products').addEventListener('click', openProductHistory);
@@ -408,7 +421,7 @@
     });
     function formatScanTime(scan, productId) {
       const localStart = scanStarts.get(productId);
-      if (localStart) {
+      if (localStart && !scan?.finished_at) {
         const started = new Date(localStart);
         return { time: localStart, label: started.toLocaleString(), duration: '进行中' };
       }
@@ -440,20 +453,25 @@
         showToast('扫描已完成，但页面刷新失败，请手动刷新', 'warning');
       }
     }
-    function setProductScanning(id, startedAt) {
-      const status = document.querySelector(`#status-${id}`);
-      if (status) { status.textContent = labels.scanning; status.className = 'pill scanning'; }
-      const lastScan = document.querySelector(`[data-product-id="${id}"] [data-last-scan]`);
-      const duration = document.querySelector(`[data-product-id="${id}"] [data-scan-duration]`);
-      if (lastScan) { lastScan.textContent = new Date(startedAt).toLocaleString(); lastScan.dataset.lastScan = startedAt; }
-      if (duration) { duration.textContent = '进行中'; duration.dataset.scanDuration = '进行中'; }
+    function setProductScanning(id) {
+      const cell = document.querySelector(`[data-product-id="${id}"] .record-state`);
+      const product = cachedProducts.find(item => item.id === id);
+      if (cell && product) {
+        const previous = product.latest_scan;
+        cell.innerHTML = scanStatus('scanning', {}, 'status-' + id) +
+          (previous ? `<div>最近完成：${scanStatus(previous.status, previous)}</div>` : '');
+      }
+      if (!product?.latest_scan) {
+        const duration = document.querySelector(`[data-product-id="${id}"] [data-scan-duration]`);
+        if (duration) duration.textContent = '进行中';
+      }
     }
     async function scan(id, button) {
       const key = `scan:${id}`;
       if (!beginOperation(key, button, '扫描中…')) return;
       const startedAt = new Date().toISOString();
       scanStarts.set(id, startedAt);
-      setProductScanning(id, startedAt);
+      setProductScanning(id);
       showToast(`已开始扫描：${id}`, 'info', 2500);
       let retry = false;
       try {

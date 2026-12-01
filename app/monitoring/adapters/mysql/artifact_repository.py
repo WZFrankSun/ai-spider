@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.monitoring.adapters.mysql.models import ArtifactModel
+from app.monitoring.adapters.mysql.evidence_queries import filename_filters
 from app.monitoring.application.ports import ArtifactMetadata, ArtifactRecord, ArtifactRef
 
 
@@ -43,6 +44,12 @@ class SqlAlchemyArtifactRepository:
 
     async def list_all(self) -> list[ArtifactRecord]:
         return await self._list()
+
+    async def for_filenames(self, filenames: set[str]) -> list[ArtifactRecord]:
+        records = []
+        for criterion in filename_filters(ArtifactModel.path, filenames):
+            records.extend(await self._list(criterion))
+        return records
 
     async def list_active(self) -> list[ArtifactRecord]:
         return await self._list(ArtifactModel.deleted_at.is_(None))

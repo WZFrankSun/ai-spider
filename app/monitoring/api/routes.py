@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from html import escape
 import re
 import json
@@ -21,7 +23,7 @@ from app.monitoring.adapters.memory_repositories import (
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
 from app.monitoring.application.scan_batches import ScanBatchRunningError, ScanBatches
-from app.monitoring.application.evidence_links import match_scan_evidence
+from app.monitoring.application.evidence_links import evidence_path
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.application.archive_alerts import ArchiveAlerts
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
@@ -37,12 +39,12 @@ from app.monitoring.runtime_config import MonitoringRuntimeConfig, load_monitori
 
 from .errors import ErrorCode, api_error, register_exception_handlers
 from .responses import (
-    AlertResponse, ApiResponse, ErrorResponse, ProductResponse, ScanBatchAccepted,
+    AlertResponse, ApiResponse, ErrorResponse, MonitoredProductResponse, ProductResponse, ScanBatchAccepted,
     ScanBatchResponse, ScanResponse, ScanResultResponse, ok,
 )
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, ScanBatchRequest, amazon_asin
 from .security import WriteAuth
-from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
+from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository, ScanRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
 from app.monitoring.config.platform_capabilities import PLATFORM_CAPABILITIES
@@ -51,7 +53,7 @@ from app.monitoring.config.platform_capabilities import PLATFORM_CAPABILITIES
 @dataclass
 class MonitoringContainer:
     products: ProductRepository
-    scans: MemoryScanRepository
+    scans: ScanRepository
     alerts: AlertRepository
     scanner: Any
     scan_product: ScanProduct
@@ -80,7 +82,7 @@ class MonitoringContainer:
         products: ProductRepository,
         scanner: Any,
         *,
-        scans: MemoryScanRepository | None = None,
+        scans: ScanRepository | None = None,
         alerts: AlertRepository | None = None,
         mode: str = "real",
         demo_auto_recover: bool = False,
@@ -190,13 +192,57 @@ def create_monitoring_app(
     def monitoring_runtime_status() -> ApiResponse:
         return ok(monitoring_status(runtime_config, scheduler_running=state.scheduler_running))
 
-    @app.get("/api/products", response_model=ApiResponse[list[ProductResponse]])
+    async def scan_rows(history: list[Scan]) -> list[dict]:
+        root = runtime_config.artifact_root.resolve()
+        paths = {
+            (scan.id, kind): _screenshot_path(root, getattr(scan.observation, f"{kind}_screenshot_path"))
+            for scan in history for kind in ("full", "roi")
+        }
+        names = {path.name.lower() for path in paths.values() if path}
+        records = await state.artifact_cleanup.artifacts.for_filenames(names) if state.artifact_cleanup and names else []
+        indexed = defaultdict(list)
+        for record in records:
+            indexed[_screenshot_path(root, record.path)].append(record)
+        linked_names = {path.name.lower() for path in indexed if path}
+        references = Counter(
+            _screenshot_path(root, raw) for raw in await state.scans.screenshot_paths(linked_names)
+        ) if linked_names else {}
+        rows = []
+        for scan in history:
+            row = _scan_json(scan)
+            for kind in ("full", "roi"):
+                path = paths[scan.id, kind]
+                group = indexed.get(path, [])
+                if not path or not path.is_file() or any(record.deleted_at for record in group):
+                    row["screenshots"][f"{kind}_url"] = None
+                elif len(group) == 1 and references.get(path) == 1:
+                    record = group[0]
+                    if record.product_id == scan.product_id and record.artifact_type == kind:
+                        row["screenshots"][f"{kind}_artifact_id"] = record.artifact_id
+            rows.append(row)
+        return rows
+
+    @app.get("/api/products", response_model=ApiResponse[list[MonitoredProductResponse]])
     async def products() -> ApiResponse:
+        enabled = await state.products.list_enabled()
+        ids = [product.id for product in enabled]
+        latest = await state.scans.latest_for_products(ids)
+        reliable = await state.scans.latest_for_products(ids, reliable_only=True)
+        latest_rows = {row["product_id"]: row for row in await scan_rows(list(latest.values()))}
         products = []
-        for product in await state.products.list_enabled():
+        for product in enabled:
             payload = _product_json(product, demo=state.mode == "demo")
-            if payload["status"] == "scanning" and not state.scan_product.coordinator.is_active(product.id):
+            if state.scan_product.coordinator.is_active(product.id):
+                payload["status"] = "scanning"
+            elif payload["status"] == "scanning":
                 payload["status"] = "technical_failure"
+            elif product.id in latest:
+                payload["status"] = latest[product.id].status.value
+            payload["latest_scan"] = latest_rows.get(product.id)
+            confirmed = reliable.get(product.id)
+            payload["latest_reliable_scan"] = {
+                "scan_id": confirmed.id, "status": confirmed.status.value, "finished_at": _utc_iso(confirmed.finished_at),
+            } if confirmed else None
             products.append(payload)
         return ok(products)
 
@@ -258,22 +304,9 @@ def create_monitoring_app(
                 raise api_error(409, ErrorCode.PRODUCT_UNSUPPORTED_PLATFORM, "此平台或站点暂未支持扫描")
 
     @app.get("/api/scans", response_model=ApiResponse[list[ScanResponse]])
-    async def scans() -> ApiResponse:
-        history = await state.scans.list_all()
-        rows = [_scan_json(scan) for scan in history]
-        if state.artifact_cleanup is not None:
-            root = runtime_config.artifact_root
-            records = await state.artifact_cleanup.artifacts.list_all()
-            links = match_scan_evidence(root, history, records)
-            indexed = {(links[r.artifact_id], r.artifact_type): r for r in records if r.artifact_id in links}
-            for row in rows:
-                for kind in ("full", "roi"):
-                    record = indexed.get((row["scan_id"], kind))
-                    if record is not None and record.deleted_at is not None:
-                        row["screenshots"][f"{kind}_url"] = None
-                    elif record is not None:
-                        row["screenshots"][f"{kind}_artifact_id"] = record.artifact_id
-        return ok(rows)
+    async def scans(product_id: str | None = None) -> ApiResponse:
+        history = await state.scans.list_for_product(product_id) if product_id else await state.scans.list_all()
+        return ok(await scan_rows(history))
 
     @app.post("/api/artifacts/cleanup", response_model=ApiResponse[Any])
     async def cleanup_artifacts() -> ApiResponse:
@@ -301,19 +334,13 @@ def create_monitoring_app(
     async def scan_screenshot(scan_id: str, kind: str):
         if kind not in {"full", "roi"}:
             raise HTTPException(status_code=404, detail="unknown screenshot kind")
-        scan = next((item for item in await state.scans.list_all() if item.id == scan_id), None)
+        scan = await state.scans.get(scan_id)
         if scan is None:
             raise api_error(404, ErrorCode.SCAN_NOT_FOUND, "扫描记录不存在")
         raw_path = scan.observation.full_screenshot_path if kind == "full" else scan.observation.roi_screenshot_path
-        if not raw_path:
-            raise HTTPException(status_code=404, detail="screenshot unavailable")
-        root = runtime_config.artifact_root.resolve()
-        candidate = Path(raw_path).resolve()
-        try:
-            candidate.relative_to(root)
-        except ValueError as error:
-            raise HTTPException(status_code=404, detail="screenshot unavailable") from error
-        if not candidate.is_file():
+        candidate = _screenshot_path(runtime_config.artifact_root.resolve(), raw_path)
+        row, = await scan_rows([scan])
+        if candidate is None or not row["screenshots"][f"{kind}_url"]:
             raise HTTPException(status_code=404, detail="screenshot unavailable")
         return FileResponse(candidate, media_type="image/png")
 
@@ -469,6 +496,20 @@ def _product_json(product: Product, *, demo: bool = False) -> dict:
     }
 
 
+def _screenshot_path(root: Path, raw: str | None) -> Path | None:
+    if not raw:
+        return None
+    value = Path(raw)
+    # 旧观察记录有时包含从项目目录起算的完整相对路径。
+    if not value.is_absolute() and (Path.cwd() / value).is_relative_to(root):
+        value = Path.cwd() / value
+    return evidence_path(root, str(value))
+
+
+def _utc_iso(value: datetime) -> str:
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
+
+
 def _scan_json(scan: Scan) -> dict:
     observation = scan.observation
     return {
@@ -490,8 +531,8 @@ def _scan_json(scan: Scan) -> dict:
             "full_url": f"/api/scans/{scan.id}/screenshots/full" if observation.full_screenshot_path else None,
             "roi_url": f"/api/scans/{scan.id}/screenshots/roi" if observation.roi_screenshot_path else None,
         },
-        "started_at": scan.started_at.isoformat(),
-        "finished_at": scan.finished_at.isoformat(),
+        "started_at": _utc_iso(scan.started_at),
+        "finished_at": _utc_iso(scan.finished_at),
     }
 
 

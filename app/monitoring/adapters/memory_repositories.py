@@ -3,9 +3,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app.monitoring.application.ports import ArtifactMetadata, ArtifactRecord, ArtifactRef, DuplicateProductError
-from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, Scan
+from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, ProductScanStatus, Scan
 from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
 
 
@@ -74,6 +75,9 @@ class MemoryArtifactRepository:
     async def get(self, artifact_id: str) -> ArtifactRecord | None:
         return self._records.get(artifact_id)
 
+    async def for_filenames(self, filenames: set[str]) -> list[ArtifactRecord]:
+        return [record for record in self._records.values() if Path(record.path).name.lower() in filenames]
+
     async def list_all(self) -> list[ArtifactRecord]:
         return list(self._records.values())
 
@@ -131,6 +135,32 @@ class MemoryProductRepository:
 
 
 class MemoryScanRepository:
+    async def screenshot_paths(self, filenames: set[str]) -> list[str]:
+        return [
+            path for scan in self._scans
+            for path in (scan.observation.full_screenshot_path, scan.observation.roi_screenshot_path)
+            if path and Path(path).name.lower() in filenames
+        ]
+
+    async def get(self, scan_id: str) -> Scan | None:
+        return next((scan for scan in self._scans if scan.id == scan_id), None)
+
+    async def list_for_product(self, product_id: str) -> list[Scan]:
+        return [scan for scan in self._scans if scan.product_id == product_id]
+
+    async def latest_for_products(self, product_ids: list[str], *, reliable_only: bool = False) -> dict[str, Scan]:
+        wanted = set(product_ids)
+        latest = {}
+        for scan in self._scans:
+            if scan.product_id not in wanted:
+                continue
+            if reliable_only and scan.status not in (ProductScanStatus.HEALTHY, ProductScanStatus.INVENTORY_RISK):
+                continue
+            previous = latest.get(scan.product_id)
+            if previous is None or (scan.finished_at, scan.id) > (previous.finished_at, previous.id):
+                latest[scan.product_id] = scan
+        return latest
+
     def __init__(self):
         self._scans: list[Scan] = []
 
@@ -215,8 +245,8 @@ class MemoryAlertRepository:
             del self._alerts[snapshot.alert_id]
         return len(snapshots)
 
-    async def list_archived(self, *, limit: int = 100) -> list[AlertArchive]:
-        return deepcopy(self._archives[::-1][:max(0, limit)])
+    async def list_archived(self, *, limit: int | None = 100) -> list[AlertArchive]:
+        return deepcopy(self._archives[::-1][:None if limit is None else max(0, limit)])
 
     async def delete(self, alert_ids: list[str]) -> int:
         return sum(self._alerts.pop(alert_id, None) is not None for alert_id in set(alert_ids))

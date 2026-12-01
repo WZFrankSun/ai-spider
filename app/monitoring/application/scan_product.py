@@ -124,11 +124,13 @@ class ScanProduct:
                 type=AlertType.PRODUCT_ADD_TO_CART_MISSING,
                 status=AlertStatus.OPEN,
                 product_id=product.id,
+                metadata={"first_risk_scan_id": scan_id},
             )
         else:
             alert.failure_count += 1
             if alert.status == AlertStatus.PENDING_VERIFICATION:
                 alert.status = AlertStatus.REOPENED
+        alert.metadata["latest_risk_scan_id"] = scan_id
         await self.alerts.save(alert)
         await record_alert_transition(
             self.alerts, alert, previous=previous,

@@ -21,6 +21,7 @@ from app.monitoring.adapters.memory_repositories import (
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
 from app.monitoring.application.scan_batches import ScanBatchRunningError, ScanBatches
+from app.monitoring.application.evidence_links import match_scan_evidence
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.application.archive_alerts import ArchiveAlerts
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
@@ -258,17 +259,16 @@ def create_monitoring_app(
 
     @app.get("/api/scans", response_model=ApiResponse[list[ScanResponse]])
     async def scans() -> ApiResponse:
-        rows = [_scan_json(scan) for scan in await state.scans.list_all()]
+        history = await state.scans.list_all()
+        rows = [_scan_json(scan) for scan in history]
         if state.artifact_cleanup is not None:
-            root = runtime_config.artifact_root.resolve()
-            indexed = {
-                root / record.path: record
-                for record in await state.artifact_cleanup.artifacts.list_all()
-            }
+            root = runtime_config.artifact_root
+            records = await state.artifact_cleanup.artifacts.list_all()
+            links = match_scan_evidence(root, history, records)
+            indexed = {(links[r.artifact_id], r.artifact_type): r for r in records if r.artifact_id in links}
             for row in rows:
                 for kind in ("full", "roi"):
-                    raw_path = row[f"{kind}_screenshot_path"]
-                    record = indexed.get(Path(raw_path).resolve()) if raw_path else None
+                    record = indexed.get((row["scan_id"], kind))
                     if record is not None and record.deleted_at is not None:
                         row["screenshots"][f"{kind}_url"] = None
                     elif record is not None:

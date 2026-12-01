@@ -146,6 +146,9 @@ class MemoryScanRepository:
 
 
 class MemoryAlertRepository:
+    async def evidence_transitions(self) -> list[dict]:
+        return deepcopy(self.transitions)
+
     def __init__(self):
         self._alerts: dict[str, Alert] = {}
         self._archives: list[AlertArchive] = []
@@ -176,6 +179,7 @@ class MemoryAlertRepository:
         self.transitions.append({
             "alert_id": alert.id, "from_status": from_status, "to_status": alert.status.value,
             "reason": reason, "operator": operator, "scan_id": scan_id,
+            "created_at": datetime.now(timezone.utc),
         })
 
     async def list_all(self) -> list[Alert]:

@@ -157,6 +157,9 @@ class ScanRepository(Protocol):
 
 
 class AlertRepository(Protocol):
+    async def evidence_transitions(self) -> list[dict]:
+        ...
+
     async def find_active_inventory_alert(self, product_id: str) -> Alert | None:
         ...
 

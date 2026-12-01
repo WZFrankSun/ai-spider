@@ -199,6 +199,14 @@ class SqlAlchemyScanRepository:
 
 
 class SqlAlchemyAlertRepository:
+    async def evidence_transitions(self) -> list[dict]:
+        table = AlertTransitionModel
+        async with self.session_factory() as session:
+            rows = await session.execute(select(
+                table.alert_id, table.from_status, table.to_status, table.scan_id, table.created_at,
+            ).order_by(table.id))
+            return [dict(row) for row in rows.mappings()]
+
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
         self.session_factory = session_factory
 

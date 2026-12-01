@@ -61,6 +61,8 @@ real 模式启动前执行 preflight 校验（`validate_real_prerequisites`）�
 
 全部通过 `.env` 或环境变量读取（`load_monitoring_config`，支持 `.env` 文件与系统环境变量，环境变量优先）。
 
+**运行模式与数据源**
+
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MONITORING_MODE` | `demo` | `demo` / `real` |
@@ -72,21 +74,58 @@ real 模式启动前执行 preflight 校验（`validate_real_prerequisites`）�
 | `MONITORING_PHRASE_SETS_PATH` | `config/phrase_sets.json` | 词库 |
 | `MONITORING_ARTIFACT_ROOT` | `output/artifacts` | 证据存储根目录 |
 | `MONITORING_DATABASE_URL` | 空 | real 模式必填 |
+
+**调度与并发**
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
 | `MONITORING_SCHEDULER_ENABLED` | `false` | 进程内调度器开关 |
 | `MONITORING_SCAN_INTERVAL_SECONDS` | `3600` | 调度间隔，**业务调整后应改为 `86400`** |
 | `MONITORING_MAX_CONCURRENCY` | `3` | 并发上限 |
 | `MONITORING_SCAN_TIMEOUT_SECONDS` | `120` | 单商品超时 |
+
+**告警归档与证据保留**（M10、M12）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MONITORING_ARCHIVE_ENABLED` | `false` | 告警归档任务开关 |
+| `MONITORING_ARCHIVE_INTERVAL_SECONDS` | `3600` | 归档检查间隔 |
+| `MONITORING_ALERT_RETENTION_HOURS` | `12` | 终结告警保留期（小时）|
+| `MONITORING_ARTIFACT_CLEANUP_ENABLED` | `false` | 证据清理任务开关 |
+| `MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS` | `3600` | 清理间隔 |
+| `MONITORING_ARTIFACT_RETENTION_DAYS` | `3` | 异常证据保留天数 |
+
+**服务监听与认证**（M15、M16）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MONITORING_HOST` | `127.0.0.1` | 监听地址，服务器部署改 `0.0.0.0` |
+| `MONITORING_PORT` | `8000` | 监听端口 |
+| `MONITORING_API_KEY` | 空 | 接口密钥，**为空则不启用认证** |
+| `MONITORING_ALLOWED_ORIGINS` | `http://127.0.0.1:8000,http://localhost:8000` | 允许签发会话的来源 |
+
+**浏览器与 OCR**（M16）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MONITORING_BROWSER_EXECUTABLE_PATH` | 空 | 浏览器可执行文件路径，Linux 服务器可能需要 |
+| `MONITORING_BROWSER_CHANNEL` | 空 | Playwright 浏览器通道，如 `chrome` |
+| `MONITORING_BROWSER_ARGS` | 空 | 浏览器启动参数，逗号分隔 |
 | `TESSERACT_CMD` | 空 | 空则从 PATH 查找 `tesseract` |
 | `TESSERACT_LANGUAGES` | `eng+deu+ita` | OCR 语言包 |
 | `OCR_SCALE` | `3` | OCR 前放大倍数 |
 
 数值型配置读取时校验必须为正数，非法值直接抛 `ValueError`，不做静默兜底。
 
+**浏览器三项全部为空时行为与之前完全一致**（Playwright 自带 Chromium），本机开发零影响。
+
 ### 3.4 调度职责
 
 **workbuddy skill 是主调度方**，服务内置调度器（`MONITORING_SCHEDULER_ENABLED`）定位为手动/兜底排查工具，默认关闭。
 
 两者**不可同时开启**，否则同一批商品会被重复扫描。生产配置应保持 `MONITORING_SCHEDULER_ENABLED=false`。
+
+> **注意**：`HourlyScanRunner` 的创建与定时器开关是**分离**的（M14）。即使定时扫描关闭，runner 依然被创建，供异步批次接口使用——workbuddy 模式正是这种配置。
 
 ## 4. 站点与邮编
 
@@ -178,12 +217,17 @@ return re.search(r"(?<![^\W_])" + candidate + r"(?![^\W_])", text) is not None
 
 `ProductEntryRequest`（`app/monitoring/api/schemas.py`）：
 
-- `platform`：`amazon` / `tiktok` / `temu` / `ebay` / `shein`
+- `platform`：运行时校验（M16），只接受平台注册表中**已登记**的平台；未登记的平台与未开放扫描能力的平台都拒绝
 - `store_code`：`H1-A1` / `H2-A1` / `H4-A1`
 - `added_by`：`Frank` / `Lvy` / `Nova` / `Drake`
-- `country`：必须非空且属于 `ENTRY_COUNTRIES`
-- 链接必须 HTTPS、无用户名端口、域名与平台/站点一致、路径非根
+- `country`：必须非空且属于注册表声明的 `countries`
+- 链接必须 HTTPS、无用户名端口、路径非根
+- **域名按所选站点校验**：取注册表 `domains_by_country[country]`，域名不符即拒绝——**跨站链接必须被拒绝**（DE 站点不接受 `amazon.fr` 链接，反之亦然）
 - Amazon 必须有合法 ASIN，且与填写的 `asin` 一致（不区分大小写）
+
+**首期只接受 Amazon**（平台注册表只登记了 Amazon）。其余平台的域名规则保留在注册表文件的 `UNREGISTERED_PLATFORM_DOMAINS` 中，开放该平台时直接登记即可。
+
+> **为什么域名必须按站点校验**：站点决定配送邮编。若允许「站点 DE + 链接 amazon.fr」，后续会按德国的 `10115` 邮编去查法国站，库存判断结论直接是错的。
 
 录入时 `roi_profile_id` 自动按 `amazon_product_detail_{country小写}_buy_box` 生成（仅 Amazon）。
 
@@ -555,6 +599,19 @@ open → acknowledged → pending_verification → resolved
 | `max_concurrency` | 3 | `asyncio.Semaphore` 控制并发 |
 | `live_only` | `False` | real 模式下为 `True`，只扫 `supports_live_scan` 的商品 |
 | `per_product_timeout_seconds` | 120 | 单商品超时 |
+| `on_product_finished` | `None` | 进度回调（M14），`None` 时行为与原来完全一致 |
+
+### 13.2 进度回调
+
+```python
+ProgressCallback = Callable[[ScanBatchItem], Awaitable[None]]
+```
+
+回调在 `run_one` 内部触发，每件商品完成时传入该商品的结果（`product_id`、`status`、`error_code`、`error_message`、`scan_id`、`finished_at`）。
+
+**批次接口用它实现逐件流式落库**（见第 14.2 节）。内置定时巡检不传回调，行为不变。
+
+回调可能因并发而乱序到达，但每件商品的写入是独立事务，互不影响。
 
 ### 13.2 行为
 
@@ -585,11 +642,33 @@ class ScanBatchSummary:
     failed_product_ids: list[str] = field(default_factory=list)
 ```
 
-`supports_live_scan`（`domain/policies.py`）：
+`supports_live_scan`（`domain/policies.py`）**读平台能力注册表**（M16）：
 
 ```python
-product.platform == "amazon" and product.country in LIVE_AMAZON_COUNTRIES
+def supports_live_scan(product) -> bool:
+    capability = PLATFORM_CAPABILITIES.get(product.platform)
+    return bool(
+        capability
+        and capability.scannable
+        and product.country.upper() in capability.countries
+    )
 ```
+
+平台注册表在 `app/monitoring/config/platform_capabilities.py`，**首期只登记 Amazon**：
+
+```python
+@dataclass(frozen=True)
+class PlatformCapability:
+    name: str
+    scannable: bool
+    countries: tuple[str, ...]
+    # 站点国家码 → 该站点域名。**保留站点维度是硬要求**：
+    # 站点决定配送邮编，域名必须与站点严格对应，
+    # 否则会出现「站点 DE + 链接 amazon.fr」——按德国邮编查法国站，结论是错的。
+    domains_by_country: Mapping[str, str]
+```
+
+**扩展平台时只加一条注册表记录**，不改业务代码。商品录入的域名校验也读同一注册表，按所选站点查——**跨站链接必须被拒绝**。
 
 ### 13.4 循环调度
 
@@ -600,31 +679,66 @@ product.platform == "amazon" and product.country in LIVE_AMAZON_COUNTRIES
 
 **业务调整为每天一次后，`MONITORING_SCAN_INTERVAL_SECONDS` 应设为 `86400`。** 但主调度由 workbuddy 承担，此内置循环仅作兜底。
 
-## 14. 规划中：异步批量巡检接口
+## 14. 异步批量巡检接口
 
-**当前状态：未实现。** 以下为按业务沟通确定的接口形态与约束。
+**当前状态：已实现**（M14，分支 `feature/m13-workbuddy-readiness`，迁移 `007_scan_batches`）。
 
 ### 14.1 接口
 
 ```
 POST /api/scan-runs
-  → 202 {"run_id": "<uuid>", "total": 109, "status": "running"}
+  请求体（可选）：{"product_ids": ["DE-amazon-001"], "requested_by": "workbuddy"}
+  → 202 {"success": true, "data": {"task_id": "<uuid4 hex>", "status": "running", "total": 109}}
 
-GET /api/scan-runs/{run_id}
-  → 200 {"run_id": "...", "status": "running|finished",
-         "total": 109, "healthy": 0, "inventory_risk": 0,
-         "technical_failure": 0, "failed_product_ids": [],
-         "started_at": "...", "finished_at": null}
+GET /api/scan-runs/{task_id}
+  → 200 {"success": true, "data": {
+          "task_id": "...", "status": "running|finished|failed",
+          "total": 109, "finished_count": 42,
+          "healthy": 30, "inventory_risk": 8, "technical_failure": 4,
+          "failed_product_ids": [...], "requested_by": "workbuddy",
+          "items": [...],
+          "started_at": "...", "finished_at": null}}
+  → 404 {"success": false, "error": {"code": "SCAN_BATCH_NOT_FOUND", ...}}
 ```
 
-### 14.2 约束
+`task_id` 是 `uuid4().hex`（32 位十六进制），不用递增序号——序号会泄露业务量，且跨实例不唯一。
 
-- 复用 `HourlyScanRunner`，并发与超时沿用现有配置。
-- 批次状态在内存中维护（运行期状态，不落库）。
-- 同一时刻只允许一个批次运行；重复触发返回 `409`。
-- 批次结果与商品状态、告警的写入与单商品扫描完全一致。
+**`include_items` 查询参数**：`all` 返回全部明细，`false` 不返回明细，省略时返回前 200 条。
 
-### 14.3 与 workbuddy skill 的职责边界
+**`product_ids` 为空表示全量巡检**；指定时只扫这些商品，不存在或不支持扫描的商品直接返回 `400`，不进批次。
+
+### 14.2 批次进度实时可查
+
+**核心设计：逐件流式落库，不是整批结束后再汇总。**
+
+`HourlyScanRunner` 通过 `on_product_finished` 回调在每件商品完成时触发，`ScanBatches.record()` 把明细与计数**在同一事务内**写入（`record_product_result`）：
+
+```text
+批次开始
+  → 固定本批商品清单（total 立即确定）
+  → 逐件完成 → 同事务写 scan_batch_items + 更新 finished_count 与三状态计数
+  → 全部完成 → 批次 status 改 finished，写 finished_at
+```
+
+因此：
+
+- **批次运行中能查到真实进度**——`finished_count / total` 即进度，第一件完成即可见；
+- **服务重启不丢已完成结果**——明细已逐件落库，只有未完成的商品没有记录；
+- **计数与明细不会对不上**——同一事务保证原子性。
+
+`HourlyScanRunner` 的 `on_product_finished` 为 `None` 时行为与原来完全一致（内置定时巡检不受影响）。
+
+### 14.3 约束
+
+- 复用 `HourlyScanRunner`，并发与超时沿用现有配置（`MONITORING_MAX_CONCURRENCY`、`MONITORING_SCAN_TIMEOUT_SECONDS`）。
+- 批次状态与明细**持久化在 MySQL**（`scan_batches` + `scan_batch_items` 两张表），不是内存。
+- 同一时刻只允许一个批次运行；重复触发返回 `409 SCAN_BATCH_RUNNING`。
+- 批次结果与商品状态、告警的写入与单商品扫描完全一致（共用 `ScanProduct`）。
+- **首期限定单服务进程**：`app.py` 固定 `workers=1`。多进程下「启动时把遗留 `running` 批次标失败」会误伤其他进程正在跑的批次，多实例需数据库层面的批次协调。
+- 服务启动时调用 `recover_interrupted()`，把遗留的 `running` 批次标记为 `failed`（错误信息「服务重启中断扫描批次」）。
+- 停止服务时**先收尾后台批次再关浏览器**（`ScanBatches.stop()`），否则批次中的商品扫描会因浏览器已关而全部失败。
+
+### 14.4 与 workbuddy skill 的职责边界
 
 | 层 | 职责 |
 |---|---|
@@ -633,21 +747,42 @@ GET /api/scan-runs/{run_id}
 
 **判定逻辑一律留在服务端。** skill 不自行判断商品状态，只消费服务端给出的 `status` 和摘要。
 
-### 14.4 为什么不用同步长连接
+### 14.5 为什么不用同步长连接
 
 109 商品、3 并发，单商品约 30–40 秒，一轮约 20–30 分钟。同步接口在此量级下会被客户端、代理或 uvicorn 前置超时打断，而扫描已跑了一半且无法续跑。
 
-### 14.5 为什么不用 skill 循环调单商品接口
+### 14.6 为什么不用 skill 循环调单商品接口
 
 串行 109 个商品约 70 分钟；拿不到批次摘要；无并发控制（`BrowserManager` 为单例，并发调会争抢浏览器资源）；中断后无状态可恢复。
 
 ## 15. API 合同
 
-### 15.1 通用
+### 15.1 响应协议
+
+所有 JSON 接口统一为（M13）：
+
+```json
+{ "success": true, "data": { } }
+```
+
+```json
+{ "success": false, "error": { "code": "PRODUCT_NOT_FOUND", "message": "未找到对应商品", "details": {} } }
+```
+
+- `error.code` 是**稳定契约**，调用方按此分支处理；
+- `error.message` 是面向用户的中文提示，可改；
+- `error.details` 是结构化补充信息（如重复录入时的 `product_id`）。
+
+**两个接口不包 JSON**：`GET /` 返回 HTML 页面；`GET /api/scans/{scan_id}/screenshots/{kind}` 返回图片二进制。
+
+`ErrorCode` 定义在 `app/monitoring/api/errors.py`，覆盖通用、商品、扫描、告警、证据、认证六类。
+
+### 15.2 通用
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/` | 监控页面 |
+| GET | `/api/session` | 签发页面会话 Cookie（见 15.5）|
 | GET | `/api/health` | 服务状态与运行模式 |
 | GET | `/api/monitoring/status` | 运行配置、调度状态、OCR 配置、preflight 结果 |
 | GET | `/api/products` | 已启用商品与当前状态 |
@@ -656,28 +791,36 @@ GET /api/scan-runs/{run_id}
 | POST | `/api/products/batch-delete` | 批量删除（仅 real 模式） |
 | GET | `/api/scans` | 巡检结果 |
 | GET | `/api/scans/{scan_id}/screenshots/{kind}` | 截图（`kind` ∈ `full` / `roi`） |
+| POST | `/api/scan-runs` | 发起异步批量巡检，`202`，返回 `task_id` |
+| GET | `/api/scan-runs/{task_id}` | 查询批次状态、进度与结果 |
 | POST | `/api/artifacts/cleanup` | 按保留策略清理已索引证据，返回扫描数、删除数和 ID |
 | DELETE | `/api/artifacts/{artifact_id}` | 单张删除已索引证据并记录 `deleted_at` |
 | GET | `/api/alerts` | 告警列表 |
-| POST | `/api/products/{product_id}/scan` | 执行一次扫描 |
+| GET | `/api/alerts/archived` | 已归档告警列表 |
+| POST | `/api/alerts/archive` | 归档超过保留期的终结告警 |
+| POST | `/api/products/{product_id}/scan` | 执行一次扫描（同步，页面用） |
 | POST | `/api/alerts/{alert_id}/verify` | 标记处理并复查 |
 | POST | `/api/alerts/{alert_id}/dismiss` | 关闭告警（误报） |
 | POST | `/api/products/{product_id}/demo-result` | demo 模式设置下次结果（real 模式不暴露） |
 
-规划中：`POST /api/scan-runs`、`GET /api/scan-runs/{run_id}`。
-
-### 15.2 状态码约束
+### 15.3 状态码约束
 
 | 情形 | 状态码 |
 |---|---|
 | 未知商品或告警 | `404` |
 | 同一商品已有扫描或复查 | `409` |
-| 重复录入商品 | `409`（附带已有 `product_id`） |
+| 重复录入商品 | `409`（`details.product_id` 附带已有商品 ID）|
 | 平台或站点暂未支持扫描 | `409` |
+| 已有批次在运行 | `409 SCAN_BATCH_RUNNING` |
+| 批次不存在 | `404 SCAN_BATCH_NOT_FOUND` |
+| 批次请求含不存在或不可扫商品 | `400 VALIDATION_ERROR` |
+| 缺少或无效凭据 | `401 UNAUTHORIZED` |
 | real 模式下调用商品管理接口 | `404` |
 | 截图不存在、未索引时请求删除、已删除时再次请求删除，或路径越界 | `404` |
 
-### 15.3 截图访问安全
+**未捕获异常也返回统一 JSON**（`500` + `INTERNAL_ERROR`），不返回纯文本。**未知路由同样返回统一 JSON**。
+
+### 15.4 截图访问安全
 
 `GET /api/scans/{scan_id}/screenshots/{kind}` 做路径校验：
 
@@ -689,28 +832,52 @@ candidate.relative_to(root)   # 越界则 404
 
 只允许读取配置的 `artifact_root` 下的文件。删除以 `artifacts` 索引的相对路径为准，也限制在此目录内。历史扫描路径仍按原字段保存。
 
-### 15.4 健康检查
+### 15.5 接口认证
 
-`/api/health` 返回 `{"status": "ok", "mode": "demo"|"real"}`；real 模式额外返回 `scheduler_enabled` 与 `scheduler_running`。
+写接口（`POST` / `PUT` / `PATCH` / `DELETE`）需要凭据，**读接口不保护**。两类调用方分别处理（M15）：
+
+| 调用方 | 凭据 | 实现 |
+|---|---|---|
+| workbuddy（服务端） | `X-API-Key` 请求头 | 直接携带 `MONITORING_API_KEY` |
+| 监控页面（浏览器） | 同源会话 Cookie | `GET /api/session` 签发 HttpOnly Cookie |
+
+**校验顺序**：先接受 `X-API-Key`（`secrets.compare_digest` 恒定时间比较），再接受有效会话 Cookie，都没有则 `401`。
+
+**会话 token 用 API Key 派生**（`HMAC(API_Key, 签发时间 + 随机 nonce)`），**不需要额外的会话存储**。
+
+**签发会话前必须先验证密钥**——只凭伪造的 `Origin` 或 `Referer` 不能获得写权限。`MONITORING_ALLOWED_ORIGINS` 配置允许的来源。
+
+**共享 API Key 不写入页面源码**——浏览器拿到的只是 HttpOnly 会话 Cookie。
+
+**`MONITORING_API_KEY` 为空时不启用认证**，两种凭据都跳过，本机开发流程不受影响。
+
+> **上服务器前必须配置 `MONITORING_API_KEY`**，否则接口无任何保护。
+
+### 15.6 健康检查
+
+`/api/health` 返回 `{"success": true, "data": {"status": "ok", "mode": "demo"|"real"}}`；real 模式额外返回 `scheduler_enabled` 与 `scheduler_running`。
 
 ## 16. 数据模型
 
 ### 16.1 MySQL 表
 
-`app/monitoring/adapters/mysql/models.py`，Alembic 迁移 `001`–`004`：
+`app/monitoring/adapters/mysql/models.py`，Alembic 迁移 `001`–`007`：
 
-| 表 | 说明 |
-|---|---|
-| `products` | 商品主表，含 `store_code`、`asin`、`added_by` |
-| `deleted_product_ids` | 已删商品 ID 记录，防重启补录回灌 |
-| `scan_runs` | 巡检结果，含 OCR 文本、错误码、截图路径、Cookie 摘要 |
-| `alerts` | 告警，含 `failure_count`、`operator_note`、`metadata_json` |
-| `alert_transitions` | 告警状态变更流水 |
-| `artifacts` | 证据索引，存相对路径、`artifact_type`、`scan_status`、`deleted_at`；`scan_status` 由 006 迁移新增 |
-| `roi_profiles` | ROI 配置 |
-| `phrase_sets` | 词库 |
+| 表 | 说明 | 迁移 |
+|---|---|---|
+| `products` | 商品主表，含 `store_code`、`asin`、`added_by` | 001、002 |
+| `deleted_product_ids` | 已删商品 ID 记录，防重启补录回灌 | 004 |
+| `scan_runs` | 巡检结果，含 OCR 文本、错误码、截图路径、Cookie 摘要 | 001 |
+| `scan_batches` | 异步批次任务，含 `finished_count` 与三状态计数 | 007 |
+| `scan_batch_items` | 批次内每个商品的结果，逐件落库 | 007 |
+| `alerts` | 告警，含 `failure_count`、`operator_note`、`metadata_json` | 001 |
+| `alert_archives` | 归档告警快照，自增主键 + `alert_id` 普通索引 | 005 |
+| `alert_transitions` | 告警状态变更流水 | 001 |
+| `artifacts` | 证据索引，存相对路径、`artifact_type`、`scan_status`、`deleted_at`；`scan_status` 由 006 迁移新增 | 001、006 |
+| `roi_profiles` | ROI 配置 | 001 |
+| `phrase_sets` | 词库 | 001 |
 
-关键列类型：`products.country` / `alerts` 等站点字段为 `String(2)`，`scan_runs.cookie_summary` 与 `metadata_json` 为 `JSON`。
+关键列类型：`products.country` / `alerts` 等站点字段为 `String(2)`，`scan_runs.cookie_summary`、`alerts.metadata_json`、`scan_batches.failed_product_ids` 为 `JSON`。
 
 ### 16.2 领域模型
 
@@ -748,17 +915,42 @@ candidate.relative_to(root)   # 越界则 404
 
 ## 18. 配置、运行与依赖
 
+### 18.1 本地运行
+
 - Python 版本遵循 `pyproject.toml` 的 `requires-python`。
 - 依赖用 `uv` 管理，锁文件 `uv.lock`。
 - 全局 uv 缓存不可写时使用项目内缓存：`$env:UV_CACHE_DIR="$PWD\.uv-cache"`。
-- 启动：`uv run python app.py`，监听 `127.0.0.1:8000`。
+- 启动：`uv run python app.py`，监听 `MONITORING_HOST:MONITORING_PORT`（默认 `127.0.0.1:8000`）。
 - demo 模式不依赖 Kafka、MySQL、OCR 模型或外部 API Key；real 模式新增依赖必须通过适配器和可选配置引入。
+
+### 18.2 服务器部署前的必做项
+
+本机开发与服务器部署**共用同一套业务代码**，切换只靠配置。部署前必须确认：
+
+| 项 | 要求 | 不做的后果 |
+|---|---|---|
+| `MONITORING_HOST` | 改为 `0.0.0.0` | 服务只监听本机，workbuddy 连不上 |
+| `MONITORING_PORT` | 按实际端口 | 外部访问端口不匹配 |
+| `MONITORING_DATABASE_URL` | 指向服务器 MySQL，**密码不写进仓库** | 连不上数据库或凭据泄露 |
+| `MONITORING_API_KEY` | **必须配置非空值** | **接口无任何保护**——写接口可被任意调用 |
+| `MONITORING_ALLOWED_ORIGINS` | 改为实际访问来源 | 页面无法签发会话，写操作全部 401 |
+| `MONITORING_BROWSER_EXECUTABLE_PATH` / `MONITORING_BROWSER_CHANNEL` | Linux 上按需配置 | 浏览器无法启动 |
+| `TESSERACT_CMD` / `TESSERACT_LANGUAGES` | 按服务器安装情况配置 | OCR 不可用 |
+
+> **`MONITORING_API_KEY` 为空时不启用认证**（本机开发模式）。当前服务绑 `127.0.0.1` 仅本机可访问，风险可控；**一旦对外暴露，必须配置**。
+
+### 18.3 跨平台要求
+
+- 路径处理一律用 `pathlib.Path`，不拼字符串、不依赖 `os.sep`。
+- 浏览器与 OCR 的可执行路径通过配置注入，不写死本机路径。
+- **首期限定单服务进程**（`app.py` 固定 `workers=1`）：批次重启恢复依赖单进程，多实例需数据库层面的批次协调，是独立工作线。
+- 不引入 Celery / Redis / Docker / CI 等设施；任务状态持久化到 MySQL 现有表即可。
 
 ## 19. 测试与验收
 
 ### 19.1 测试布局
 
-`tests/` 下 35 个测试文件（另有 `tests/integration/` 子目录），`unittest` 框架。当前 182 项测试。
+`tests/` 下 54 个测试文件（另有 `tests/integration/` 子目录），`unittest` 框架。当前 224 项测试。
 
 ```bash
 .venv/Scripts/python.exe -m unittest discover -s tests -t tests -p "test_*.py"
@@ -782,6 +974,15 @@ candidate.relative_to(root)   # 越界则 404
 | `test_artifact_retention.py` | 图片保留规则 |
 | `test_runtime_config.py` | 配置校验 |
 | `test_real_service_lifecycle.py` | 启动停止生命周期 |
+| `test_api_response_protocol.py` | 统一响应协议、错误码、未知路由 |
+| `test_scan_batches.py` | 批次逐件落库、进度、重启恢复、指定商品 |
+| `test_scan_batch_api.py` | 批次接口结构与状态码 |
+| `test_api_auth.py` | 密钥与会话双路径认证 |
+| `test_platform_capabilities.py` | 平台注册表、跨站链接拒绝 |
+| `test_browser_factory.py` | 浏览器启动参数透传 |
+| `test_alert_archive_policy.py` | 告警归档判定 |
+| `test_alert_transitions.py` | 状态变更流水 |
+| `test_alert_lifecycle.py` | 告警 ID 唯一性与多周期 |
 
 ### 19.3 Live 验收流程
 
@@ -792,6 +993,8 @@ candidate.relative_to(root)   # 越界则 404
 3. 期望分别为 `healthy` 和 `inventory_risk`，并核对异常样例对应的库存告警。
 4. **保持定时扫描关闭**，**不点击实际加购按钮**。
 5. 商品状态变化、访问受限或扫描失败时，如实记录实际结果及未通过原因。
+
+**Live 与隔离验证的分工**：扫描与告警回归用 Live；批次中途查询、重启恢复、启用密钥后的页面写操作、跨站链接拒绝用隔离数据库验证（不依赖真实 Amazon 访问）。
 
 ### 19.4 验收要点
 
@@ -811,6 +1014,10 @@ candidate.relative_to(root)   # 越界则 404
 | `docs/real-scan-runbook.md` | 真实扫描操作手册 |
 | `docs/production-readiness.md` | 生产就绪度检查项 |
 | `docs/superpowers/plans/2026-11-26-scanner-interaction-and-postal-readback.md` | M1–M6 扫描器交互与邮编回读方案 |
+| `docs/superpowers/plans/2026-11-27-alert-archive-and-cleanup.md` | M10 告警归档与清理方案 |
+| `docs/superpowers/plans/2026-11-30-alert-id-uniqueness-and-transitions.md` | M11 告警 ID 唯一性与状态流水方案 |
+| `docs/superpowers/plans/2026-11-30-artifact-retention-and-cleanup.md` | M12 证据图片保留与清理方案 |
+| `docs/superpowers/plans/2026-11-30-workbuddy-readiness.md` | M13–M16 WorkBuddy 接入前置改造方案 |
 | `AGENTS.md` | 项目操作规约与验收约定 |
 
 `prd.md` 与本 SPEC 若有冲突，以本 SPEC 的实现描述为准，并回改 PRD。

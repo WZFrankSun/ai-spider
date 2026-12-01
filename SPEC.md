@@ -893,6 +893,12 @@ candidate.relative_to(root)   # 越界则 404
 
 **领域层不得导入** FastAPI、Playwright、SQLAlchemy、Tesseract、MySQL SDK。
 
+## 16.1 服务运行日志
+
+服务默认写入 `output/logs/service.log`，可用 `MONITORING_LOG_DIR` 配置目录，默认级别 `INFO`，可用 `MONITORING_LOG_LEVEL` 切到 `WARNING` 或 `ERROR`。日志采用 UTC 时间和 UTF-8 的逐行 JSON，单文件目标上限 10 MiB，最多 7 份轮转文件。启动和写入检查会清理满 7 天的轮转文件，写入量较大时较旧记录可能更早轮出。
+
+启动失败查 `service_startup_failed` 和 `stage`，批次停滞按 `task_id` 查入队、开始、完成和中断事件，商品技术故障按 `product_id` 查 `scan_retry`、`scan_failed` 和实际 `attempts`。PowerShell 可用 `Select-String -Path output/logs/service.log* -SimpleMatch '<任务 ID>'` 同时查询当前和轮转文件。异常输出保留类型、堆栈位置和可安全记录的驱动错误码。配送截图和业务历史仍按原有入口查询。
+
 ## 17. 证据与 Cookie 生命周期
 
 ### 17.1 图片保留

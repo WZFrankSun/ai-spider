@@ -2,10 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Callable, Protocol
 
 from app.monitoring.domain.models import Alert, AlertArchive, Product, Scan, ScanObservation
 from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
+
+if TYPE_CHECKING:
+    from app.monitoring.application.history_cleanup import HistoryPlan, HistoryReport, HistorySnapshot
+
+
+class HistoryRepository(Protocol):
+    async def cleanup_history(
+        self, planner: Callable[[HistorySnapshot], HistoryPlan], *, dry_run: bool,
+    ) -> HistoryReport: ...
 
 
 class ScanBatchRepository(Protocol):

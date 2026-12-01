@@ -50,6 +50,42 @@ class MemoryScanBatchRepository:
             await self.finish(batch.id, finished_at, error_message)
 
 
+class MemoryHistoryRepository:
+    def __init__(self, scans, alerts, batches, artifacts):
+        self.scans = scans
+        self.alerts = alerts
+        self.batches = batches
+        self.artifacts = artifacts
+
+    async def cleanup_history(self, planner, *, dry_run):
+        from app.monitoring.application.history_cleanup import HistoryReport, HistorySnapshot
+
+        snapshot = HistorySnapshot(
+            self.scans._scans, list(self.alerts._alerts.values()), self.alerts._archives,
+            [dict(row, id=i) for i, row in enumerate(self.alerts.transitions)],
+            list(self.batches.batches.values()),
+            [(key, product, item.scan_id) for key, items in self.batches.items.items()
+             for product, item in items.items()], list(self.artifacts._records.values()),
+        )
+        plan = planner(snapshot)
+        if dry_run:
+            return HistoryReport(plan.counts, dict.fromkeys(plan.ids, 0), plan.protected, plan.review)
+        ids = plan.ids
+        # 此段没有挂起点，内存仓储的使用方只会看到整个批次更新后的状态。
+        for key in ids["scan_batches"]:
+            del self.batches.items[key]
+            del self.batches.batches[key]
+        for key in ids["alerts"]:
+            del self.alerts._alerts[key]
+        self.alerts._archives[:] = [row for row in snapshot.archives if row.id not in ids["alert_archives"]]
+        self.alerts.transitions[:] = [row for i, row in enumerate(self.alerts.transitions)
+                                     if i not in ids["alert_transitions"]]
+        self.scans._scans[:] = [row for row in snapshot.scans if row.id not in ids["scan_runs"]]
+        for key in ids["artifacts"]:
+            del self.artifacts._records[key]
+        return HistoryReport(plan.counts, plan.counts, plan.protected, plan.review)
+
+
 class MemoryArtifactRepository:
     def __init__(self):
         self._records: dict[str, ArtifactRecord] = {}
@@ -234,7 +270,7 @@ class MemoryAlertRepository:
             ):
                 continue
             snapshots.append(AlertArchive(
-                id=len(self._archives) + len(snapshots) + 1, alert_id=current.id,
+                id=max((row.id for row in self._archives), default=0) + len(snapshots) + 1, alert_id=current.id,
                 type=current.type, status=current.status, product_id=current.product_id,
                 failure_count=current.failure_count, operator_note=current.operator_note,
                 metadata=deepcopy(current.metadata), created_at=current.created_at,

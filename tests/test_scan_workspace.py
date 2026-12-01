@@ -14,10 +14,11 @@ class ScanWorkspaceTests(unittest.TestCase):
     def test_browser_filters_selection_and_restores_station_batch(self):
         state = MonitoringContainer.demo()
         running = asyncio.Event()
+        italy_running = asyncio.Event()
         original_scan = state.scanner.scan
 
         async def hold_scan(product):
-            await running.wait()
+            await (italy_running if product.country == "IT" else running).wait()
             return await original_scan(product)
 
         state.scanner.scan = hold_scan
@@ -25,6 +26,7 @@ class ScanWorkspaceTests(unittest.TestCase):
         with TestClient(create_monitoring_app(state)) as client:
             products = client.get("/api/products").json()["data"]
             germany = [p for p in products if p["country"] == "DE" and p["can_batch_scan"]]
+            italy = [p for p in products if p["country"] == "IT" and p["can_batch_scan"]]
             self.assertGreater(len(germany), 1)
             now = datetime.now(timezone.utc)
             first = germany[0]
@@ -72,16 +74,27 @@ class ScanWorkspaceTests(unittest.TestCase):
                     expect(row).to_contain_text("最近完成")
                     self.assertEqual(set(submissions[0]), {p["id"] for p in germany})
                     page.locator("#country-filter").select_option("IT")
-                    expect(page.locator("#batch-notice")).to_contain_text("德国站批次仍在运行")
+                    page.locator("#sku-filter").fill("")
+                    expect(page.locator("#scan-all")).to_be_enabled()
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.locator("#scan-all").click()
+                    expect(page.locator("#batch-notice")).to_contain_text("本站等待中")
                     expect(page.locator("#batch-result")).to_be_hidden()
+                    expect(page.locator("#pending-batches")).to_contain_text("意大利站 等待中")
+                    expect(page.locator("#products .record-state").filter(has_text="扫描中")).to_have_count(0)
+                    self.assertEqual(set(submissions[1]), {p["id"] for p in italy})
                     page.get_by_role("button", name="扫描历史", exact=True).click()
                     expect(page.locator("#scan-history")).to_contain_text(first["sku"])
                     expect(page.locator("#batch-sidebar")).to_be_visible()
                     page.reload()
                     expect(page.locator("#batch-sidebar")).to_contain_text("德国站 扫描中")
+                    expect(page.locator("#pending-batches")).to_contain_text("意大利站 等待中")
                     page.locator("#country-filter").select_option("DE")
                     expect(page.locator("#scan-all")).to_be_disabled()
                     client.portal.call(running.set)
+                    expect(page.locator("#batch-sidebar")).to_contain_text("意大利站 扫描中", timeout=10000)
+                    expect(page.locator("#pending-batches")).to_be_hidden()
+                    client.portal.call(italy_running.set)
                     expect(page.locator("#batch-sidebar")).to_contain_text("扫描完成", timeout=10000)
                     page.locator("#scan-select").click()
                     page.locator("#products [data-scan-choice]").first.check()
@@ -89,8 +102,9 @@ class ScanWorkspaceTests(unittest.TestCase):
                         page.locator("#scan-selected").click()
                     self.assertEqual(post.value.status, 202)
                     expect(page.locator("#batch-sidebar")).to_contain_text("扫描完成", timeout=10000)
-                    self.assertEqual(len(submissions), 2)
-                    self.assertEqual(len(submissions[1]), 1)
+                    self.assertEqual(len(submissions), 3)
+                    self.assertEqual(len(submissions[2]), 1)
                 finally:
                     client.portal.call(running.set)
+                    client.portal.call(italy_running.set)
                     browser.close()

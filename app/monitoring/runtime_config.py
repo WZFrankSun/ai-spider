@@ -45,6 +45,8 @@ class MonitoringRuntimeConfig:
     browser_executable_path: Path | None = None
     browser_channel: str = ""
     browser_args: tuple[str, ...] = ()
+    log_dir: Path = PROJECT_ROOT / "output" / "logs"
+    log_level: str = "INFO"
 
 
 def load_monitoring_config(
@@ -77,6 +79,9 @@ def load_monitoring_config(
         raise ValueError("MONITORING_PORT must be at most 65535")
     executable = values.get("MONITORING_BROWSER_EXECUTABLE_PATH", "").strip()
     origins = values.get("MONITORING_ALLOWED_ORIGINS", "").strip()
+    log_level = values.get("MONITORING_LOG_LEVEL", "INFO").strip().upper()
+    if log_level not in {"INFO", "WARNING", "ERROR"}:
+        raise ValueError("MONITORING_LOG_LEVEL must be INFO, WARNING, or ERROR")
 
     return MonitoringRuntimeConfig(
         mode=mode,  # type: ignore[arg-type]
@@ -119,6 +124,8 @@ def load_monitoring_config(
         browser_executable_path=_resolve(root, executable, root) if executable else None,
         browser_channel=values.get("MONITORING_BROWSER_CHANNEL", "").strip(),
         browser_args=_csv(values.get("MONITORING_BROWSER_ARGS", "")),
+        log_dir=_resolve(root, values.get("MONITORING_LOG_DIR", "output/logs"), root),
+        log_level=log_level,
     )
 
 

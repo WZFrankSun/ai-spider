@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
+from html import escape
 import re
 import json
 from pathlib import Path
@@ -43,6 +44,7 @@ from .security import WriteAuth
 from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
+from app.monitoring.config.platform_capabilities import PLATFORM_CAPABILITIES
 
 
 @dataclass
@@ -156,7 +158,13 @@ def create_monitoring_app(
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         template = Path(__file__).resolve().parents[1] / "templates" / "index.html"
-        html = template.read_text(encoding="utf-8").replace("__ENTRY_COUNTRIES__", json.dumps(ENTRY_COUNTRIES))
+        platform_options = "".join(
+            f'<option value="{escape(key)}">{escape(capability.name)}</option>'
+            for key, capability in PLATFORM_CAPABILITIES.items() if capability.scannable
+        )
+        html = (template.read_text(encoding="utf-8")
+                .replace("__ENTRY_COUNTRIES__", json.dumps(ENTRY_COUNTRIES))
+                .replace("__ENTRY_PLATFORM_OPTIONS__", platform_options))
         return re.sub(
             r"(?:<!--|/\*) demo:start (?:-->|\*/)(.*?)(?:<!--|/\*) demo:end (?:-->|\*/)",
             lambda block: block[1] if state.mode == "demo" else "",

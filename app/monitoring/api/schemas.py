@@ -4,8 +4,9 @@ from urllib.parse import urlsplit
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
-from app.monitoring.config.markets import AMAZON_DOMAINS, ENTRY_COUNTRIES
+from app.monitoring.config.platform_capabilities import get_capability
 
 
 class DemoResultRequest(BaseModel):
@@ -31,14 +32,6 @@ class ProductBatchDeleteRequest(BaseModel):
         return self
 
 
-PLATFORM_DOMAINS = {
-    "tiktok": ("tiktok.com",),
-    "temu": ("temu.com",),
-    "ebay": ("ebay.com", "ebay.de", "ebay.it", "ebay.fr", "ebay.es", "ebay.co.uk", "ebay.pl", "ebay.be"),
-    "shein": ("shein.com",),
-}
-
-
 def amazon_asin(url: str) -> str:
     result = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})(?:/|$)", urlsplit(url).path, re.I)
     return result[1].upper() if result else ""
@@ -47,7 +40,7 @@ def amazon_asin(url: str) -> str:
 class ProductEntryRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    platform: Literal["amazon", "tiktok", "temu", "ebay", "shein"]
+    platform: str = Field(min_length=1, max_length=80)
     store_code: Literal["H1-A1", "H2-A1", "H4-A1"]
     country: str = ""
     asin: str = Field(default="", max_length=10)
@@ -58,16 +51,20 @@ class ProductEntryRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_market(self):
+        self.platform = self.platform.lower()
+        capability = get_capability(self.platform)
+        if capability is None or not capability.scannable:
+            raise PydanticCustomError("product_unsupported_platform", "该平台暂未开放商品监控")
         if not self.country:
             raise ValueError("请选择站点信息，站点决定配送邮编")
-        if self.country not in ENTRY_COUNTRIES:
+        expected_domain = capability.domains_by_country.get(self.country)
+        if self.country not in capability.countries or not expected_domain:
             raise ValueError("请选择有效站点")
         url = urlsplit(self.url)
         host = url.hostname or ""
         if url.scheme != "https" or not host or url.username is not None or url.port is not None:
             raise ValueError("请填写有效的 HTTPS 商品链接")
-        domains = (AMAZON_DOMAINS[self.country],) if self.platform == "amazon" else PLATFORM_DOMAINS[self.platform]
-        if not any(host == domain or host.endswith("." + domain) for domain in domains):
+        if host != expected_domain and not host.endswith("." + expected_domain):
             raise ValueError("链接域名与所选平台或站点不一致")
         if url.path in ("", "/"):
             raise ValueError("请填写商品详情页链接")

@@ -10,6 +10,29 @@ from app.monitoring.runtime_config import (
 
 
 class RuntimeConfigTests(unittest.TestCase):
+    def test_server_and_browser_defaults_and_overrides(self):
+        config = load_monitoring_config({})
+        self.assertEqual((config.host, config.port), ("127.0.0.1", 8000))
+        self.assertEqual((config.browser_executable_path, config.browser_channel, config.browser_args),
+                         (None, "", ()))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = load_monitoring_config({
+                "MONITORING_HOST": "0.0.0.0",
+                "MONITORING_PORT": "9001",
+                "MONITORING_BROWSER_EXECUTABLE_PATH": "tools/browser",
+                "MONITORING_BROWSER_CHANNEL": " chrome ",
+                "MONITORING_BROWSER_ARGS": "--lang=de, , --disable-gpu",
+            }, project_root=root)
+        self.assertEqual((config.host, config.port), ("0.0.0.0", 9001))
+        self.assertEqual(config.allowed_origins, ("http://127.0.0.1:9001", "http://localhost:9001"))
+        self.assertEqual(config.browser_executable_path, root / "tools" / "browser")
+        self.assertEqual(config.browser_channel, "chrome")
+        self.assertEqual(config.browser_args, ("--lang=de", "--disable-gpu"))
+        for port in ("0", "65536", "abc"):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                load_monitoring_config({"MONITORING_PORT": port})
+
     def test_demo_mode_does_not_require_real_paths_or_database(self):
         config = load_monitoring_config({"MONITORING_MODE": "demo"})
 

@@ -3,6 +3,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
+from app.monitoring.domain.models import Product
 
 
 class ProductEntryTests(unittest.TestCase):
@@ -55,8 +56,12 @@ class ProductEntryTests(unittest.TestCase):
             disabled = client.post("/api/products", json={
                 **payload, "platform": "temu", "url": "https://www.temu.com/goods.html?goods_id=123"
             })
-            self.assertEqual(disabled.status_code, 201)
-            self.assertFalse(disabled.json()["data"]["can_scan"])
-            result = client.post(f'/api/products/{disabled.json()["data"]["id"]}/scan')
+            self.assertEqual(disabled.status_code, 422)
+            self.assertEqual(disabled.json()["error"]["code"], "PRODUCT_UNSUPPORTED_PLATFORM")
+            legacy = Product("legacy-temu", "IT", "temu", "LEGACY", "https://www.temu.com/product", "", "")
+            client.portal.call(container.products.create, legacy)
+            listed = next(row for row in client.get("/api/products").json()["data"] if row["id"] == legacy.id)
+            self.assertFalse(listed["can_scan"])
+            result = client.post(f"/api/products/{legacy.id}/scan")
             self.assertEqual(result.status_code, 409)
             self.assertEqual(client.get("/api/scans").json()["data"], [])

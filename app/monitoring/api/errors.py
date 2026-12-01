@@ -47,7 +47,12 @@ def register_exception_handlers(app: FastAPI) -> None:
         # 仅回传字段位置和提示，避免把请求内容反射给调用方。
         fields = [{key: entry[key] for key in ("loc", "msg", "type")} for entry in exc.errors()]
         message = fields[0]["msg"].removeprefix("Value error, ") if fields else "请求参数不合法"
-        return respond(422, ErrorCode.VALIDATION_ERROR, message, {"fields": fields})
+        code = (
+            ErrorCode.PRODUCT_UNSUPPORTED_PLATFORM
+            if fields and fields[0]["type"] == "product_unsupported_platform"
+            else ErrorCode.VALIDATION_ERROR
+        )
+        return respond(422, code, message, {"fields": fields})
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):

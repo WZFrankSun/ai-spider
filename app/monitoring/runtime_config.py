@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Mapping
 
@@ -37,8 +37,13 @@ class MonitoringRuntimeConfig:
     artifact_cleanup_enabled: bool = False
     artifact_cleanup_interval_seconds: int = 3600
     artifact_retention_days: int = 3
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     allowed_origins: tuple[str, ...] = ("http://127.0.0.1:8000", "http://localhost:8000")
+    host: str = "127.0.0.1"
+    port: int = 8000
+    browser_executable_path: Path | None = None
+    browser_channel: str = ""
+    browser_args: tuple[str, ...] = ()
 
 
 def load_monitoring_config(
@@ -63,6 +68,14 @@ def load_monitoring_config(
     interval = _positive_int(values, "MONITORING_SCAN_INTERVAL_SECONDS", 3600)
     concurrency = _positive_int(values, "MONITORING_MAX_CONCURRENCY", 3)
     timeout = _positive_float(values, "MONITORING_SCAN_TIMEOUT_SECONDS", 120.0)
+    host = values.get("MONITORING_HOST", "127.0.0.1").strip()
+    if not host:
+        raise ValueError("MONITORING_HOST must not be empty")
+    port = _positive_int(values, "MONITORING_PORT", 8000)
+    if port > 65535:
+        raise ValueError("MONITORING_PORT must be at most 65535")
+    executable = values.get("MONITORING_BROWSER_EXECUTABLE_PATH", "").strip()
+    origins = values.get("MONITORING_ALLOWED_ORIGINS", "").strip()
 
     return MonitoringRuntimeConfig(
         mode=mode,  # type: ignore[arg-type]
@@ -96,11 +109,14 @@ def load_monitoring_config(
         artifact_cleanup_interval_seconds=_positive_int(values, "MONITORING_ARTIFACT_CLEANUP_INTERVAL_SECONDS", 3600),
         artifact_retention_days=_positive_int(values, "MONITORING_ARTIFACT_RETENTION_DAYS", 3),
         api_key=values.get("MONITORING_API_KEY", "").strip(),
-        allowed_origins=tuple(
-            origin.strip().rstrip("/") for origin in values.get(
-                "MONITORING_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000",
-            ).split(",") if origin.strip()
-        ),
+        allowed_origins=tuple(origin.rstrip("/") for origin in _csv(
+            origins or f"http://127.0.0.1:{port},http://localhost:{port}",
+        )),
+        host=host,
+        port=port,
+        browser_executable_path=_resolve(root, executable, root) if executable else None,
+        browser_channel=values.get("MONITORING_BROWSER_CHANNEL", "").strip(),
+        browser_args=_csv(values.get("MONITORING_BROWSER_ARGS", "")),
     )
 
 
@@ -181,6 +197,10 @@ def _positive_float(values: Mapping[str, str], key: str, default: float) -> floa
 
 def _as_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _csv(value: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
 def _dotenv_values(path: Path) -> dict[str, str]:

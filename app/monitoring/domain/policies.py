@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.monitoring.config.markets import LIVE_AMAZON_COUNTRIES
+from app.monitoring.config.platform_capabilities import PLATFORM_CAPABILITIES
 from .models import Alert, AlertStatus, AlertType, ProductScanStatus, ScanObservation
 
 
@@ -31,4 +31,5 @@ def can_resolve_alert(alert: Alert, observation: ScanObservation) -> bool:
 
 
 def supports_live_scan(product) -> bool:
-    return product.platform == "amazon" and product.country in LIVE_AMAZON_COUNTRIES
+    capability = PLATFORM_CAPABILITIES.get(product.platform)
+    return bool(capability and capability.scannable and product.country in capability.countries)

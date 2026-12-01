@@ -13,9 +13,15 @@ class BrowserManager:
         管理 浏览器 生命周期的类
     '''
 
-    def __init__(self, headless: bool = True):
+    def __init__(
+        self, headless: bool = True, *, executable_path: str | Path | None = None,
+        channel: str = "", args: tuple[str, ...] = (),
+    ):
 
         self.headless = headless
+        self.executable_path = executable_path
+        self.channel = channel
+        self.args = args
 
         self.browser: Browser | None = None # 浏览器实例
 
@@ -31,7 +37,10 @@ class BrowserManager:
 
             return
 
-        self.playwright, self.browser = await BrowserFactory.create(headless=self.headless)
+        self.playwright, self.browser = await BrowserFactory.create(
+            headless=self.headless, executable_path=self.executable_path,
+            channel=self.channel, args=self.args,
+        )
 
     async def create_session(
         self,

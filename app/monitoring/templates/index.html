@@ -86,9 +86,7 @@
       <h2>商品录入</h2>
       <form id="product-entry">
         <div class="entry-fields">
-          <label>平台<select name="platform">
-            <option value="amazon">Amazon</option><option value="tiktok">TikTok</option><option value="temu">Temu</option><option value="ebay">eBay</option><option value="shein">SHEIN</option>
-          </select></label>
+          <label>平台<select name="platform" required>__ENTRY_PLATFORM_OPTIONS__</select></label>
           <label>店铺代码<select name="store_code"><option>H1-A1</option><option>H2-A1</option><option>H4-A1</option></select></label>
           <label>站点<select name="country" id="entry-country" required></select></label>
           <label>ASIN<input name="asin" maxlength="10" placeholder="Amazon 可从链接识别"></label>

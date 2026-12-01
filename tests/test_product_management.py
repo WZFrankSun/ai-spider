@@ -9,7 +9,7 @@ from app.monitoring.adapters.mysql.engine import create_session_factory, create_
 from app.monitoring.adapters.mysql.models import Base
 from app.monitoring.adapters.mysql.repositories import SqlAlchemyProductRepository
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
-from app.monitoring.domain.models import ProductScanStatus
+from app.monitoring.domain.models import Product, ProductScanStatus
 
 
 class ProductManagementTests(unittest.TestCase):
@@ -70,6 +70,13 @@ class ProductManagementTests(unittest.TestCase):
             )
             ids = {}
             for entry in entries:
+                if entry["platform"] == "temu":
+                    # 已有平台数据仍应支持筛选，直接布置旧记录模拟上线前的数据。
+                    product = Product(id="legacy-temu", page_type="product_detail", roi_profile_id="",
+                                      **{**common, **entry})
+                    client.portal.call(products.create, product)
+                    ids[entry["sku"]] = product.id
+                    continue
                 response = client.post("/api/products", json={**common, **entry})
                 self.assertEqual(response.status_code, 201)
                 ids[entry["sku"]] = response.json()["data"]["id"]

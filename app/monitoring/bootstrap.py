@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import partial
 
 from fastapi import FastAPI
+from app.browser.browser_manager import BrowserManager
 
 from app.monitoring.adapters.artifact_store_local import LocalArtifactStore
 from app.monitoring.adapters.crawler_screenshot import (
@@ -96,6 +97,12 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
             artifact_repository=artifacts,
             roi_profile_loader=roi_loader,
             timeout_ms=int(config.scan_timeout_seconds * 1000),
+            browser_manager=BrowserManager(
+                executable_path=config.browser_executable_path,
+                channel=config.browser_channel,
+                args=config.browser_args,
+            ),
+            delivery_diagnostic_root=config.artifact_root.parent / "delivery-diagnostics",
         )
 
     container = MonitoringContainer.from_dependencies(

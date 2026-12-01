@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import asdict, fields
 from datetime import datetime, timezone
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.exc import IntegrityError
 from app.monitoring.application.ports import DuplicateProductError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -19,10 +20,96 @@ from app.monitoring.domain.models import (
 )
 from app.monitoring.adapters.mysql.models import (
     AlertArchiveModel, AlertModel, AlertTransitionModel, DeletedProductModel, ProductModel, ScanRunModel,
+    ScanBatchModel, ScanBatchItemModel,
 )
+from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
 
 
 _TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED.value, AlertStatus.DISMISSED.value)
+
+
+class SqlAlchemyScanBatchRepository:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
+        self.session_factory = session_factory
+
+    async def create(self, batch: ScanBatch) -> None:
+        async with self.session_factory() as session, session.begin():
+            session.add(ScanBatchModel(**asdict(batch)))
+
+    async def get(self, task_id: str, *, item_limit: int | None):
+        async with self.session_factory() as session, session.begin():
+            # 与写入使用同一批次行锁，避免在两次读取之间插入新的商品结果。
+            row = await session.get(ScanBatchModel, task_id, with_for_update=True)
+            if row is None:
+                return None
+            batch = self._batch(row)
+            if item_limit == 0:
+                return batch, []
+            items = await session.scalars(
+                select(ScanBatchItemModel)
+                .where(ScanBatchItemModel.batch_id == task_id)
+                .order_by(ScanBatchItemModel.id)
+                .limit(item_limit)
+            )
+            return batch, [
+                ScanBatchItem(item.product_id, ProductScanStatus(item.status), self._utc(item.finished_at),
+                              item.error_code, item.error_message, item.scan_id)
+                for item in items
+            ]
+
+    async def has_running(self) -> bool:
+        async with self.session_factory() as session:
+            return await session.scalar(
+                select(ScanBatchModel.id).where(ScanBatchModel.status == "running").limit(1)
+            ) is not None
+
+    async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
+        async with self.session_factory() as session, session.begin():
+            row = await session.get(ScanBatchModel, task_id, with_for_update=True)
+            if row is None or row.status != "running":
+                return
+            existing = await session.scalar(select(ScanBatchItemModel.id).where(
+                ScanBatchItemModel.batch_id == task_id, ScanBatchItemModel.product_id == item.product_id,
+            ))
+            if existing is not None:
+                return
+            batch = self._batch(row)
+            batch.record(item)
+            row.finished_count = batch.finished_count
+            row.healthy = batch.healthy
+            row.inventory_risk = batch.inventory_risk
+            row.technical_failure = batch.technical_failure
+            row.failed_product_ids = batch.failed_product_ids
+            session.add(ScanBatchItemModel(batch_id=task_id, **asdict(item)))
+
+    async def finish(self, task_id: str, finished_at: datetime, error_message: str | None = None) -> None:
+        async with self.session_factory() as session, session.begin():
+            await session.execute(update(ScanBatchModel).where(
+                ScanBatchModel.id == task_id, ScanBatchModel.status == "running",
+            ).values(
+                status="failed" if error_message else "finished", finished_at=finished_at,
+                error_code="INTERNAL_ERROR" if error_message else None, error_message=error_message,
+            ))
+
+    async def recover_interrupted(self, finished_at: datetime, error_message: str) -> None:
+        async with self.session_factory() as session, session.begin():
+            await session.execute(update(ScanBatchModel).where(ScanBatchModel.status == "running").values(
+                status="failed", finished_at=finished_at, error_code="INTERNAL_ERROR", error_message=error_message,
+            ))
+
+    @staticmethod
+    def _batch(row: ScanBatchModel) -> ScanBatch:
+        values = {field.name: getattr(row, field.name) for field in fields(ScanBatch)}
+        values["failed_product_ids"] = list(row.failed_product_ids)
+        values["started_at"] = SqlAlchemyScanBatchRepository._utc(row.started_at)
+        if row.finished_at is not None:
+            values["finished_at"] = SqlAlchemyScanBatchRepository._utc(row.finished_at)
+        return ScanBatch(**values)
+
+    @staticmethod
+    def _utc(value: datetime) -> datetime:
+        # MySQL 的 DATETIME 读回时没有时区，写入时统一使用 UTC。
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 class SqlAlchemyProductRepository:

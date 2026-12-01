@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
 import re
 import json
 from pathlib import Path
 from uuid import uuid4
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
@@ -14,9 +15,12 @@ from app.monitoring.adapters.demo_scanner import DemoScanner
 from app.monitoring.adapters.memory_repositories import (
     MemoryAlertRepository,
     MemoryProductRepository,
+    MemoryScanBatchRepository,
     MemoryScanRepository,
 )
 from app.monitoring.application.scan_product import ScanCoordinator, ScanInProgressError, ScanProduct
+from app.monitoring.application.scan_batches import ScanBatchRunningError, ScanBatches
+from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.application.archive_alerts import ArchiveAlerts
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.dismiss_alert import DismissAlert, DismissRequest
@@ -30,8 +34,11 @@ from app.monitoring.domain.models import (
 from app.monitoring.runtime_config import MonitoringRuntimeConfig, load_monitoring_config, monitoring_status
 
 from .errors import ErrorCode, api_error, register_exception_handlers
-from .responses import AlertResponse, ApiResponse, ErrorResponse, ProductResponse, ScanResponse, ScanResultResponse, ok
-from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, amazon_asin
+from .responses import (
+    AlertResponse, ApiResponse, ErrorResponse, ProductResponse, ScanBatchAccepted,
+    ScanBatchResponse, ScanResponse, ScanResultResponse, ok,
+)
+from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, ScanBatchRequest, amazon_asin
 from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
@@ -51,6 +58,7 @@ class MonitoringContainer:
     scheduler_enabled: bool = False
     scheduler_running: bool = False
     artifact_cleanup: ArtifactCleanup | None = None
+    scan_batches: ScanBatches | None = None
 
     @classmethod
     def demo(cls) -> "MonitoringContainer":
@@ -96,12 +104,50 @@ def create_monitoring_app(
     lifespan: Callable | None = None,
     monitoring_config: MonitoringRuntimeConfig | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan,
-                  responses={code: {"model": ErrorResponse} for code in (400, 401, 404, 409, 422, 500)})
-    register_exception_handlers(app)
     state = container or MonitoringContainer.demo()
     state.demo_auto_recover = state.demo_auto_recover or demo_auto_recover
     runtime_config = monitoring_config or MonitoringRuntimeConfig(mode=state.mode)
+    if state.scan_batches is None:
+        state.scan_batches = ScanBatches(MemoryScanBatchRepository(), HourlyScanRunner(
+            state.products, state.scan_product, live_only=True,
+            max_concurrency=runtime_config.max_concurrency,
+            per_product_timeout_seconds=runtime_config.scan_timeout_seconds,
+        ))
+    batches = state.scan_batches
+
+    @asynccontextmanager
+    async def local_lifespan(_app):
+        await batches.recover_interrupted()
+        try:
+            yield
+        finally:
+            await batches.stop()
+
+    app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan or local_lifespan,
+                  responses={code: {"model": ErrorResponse} for code in (400, 401, 404, 409, 422, 500)})
+    register_exception_handlers(app)
+
+    @app.post("/api/scan-runs", status_code=202, response_model=ApiResponse[ScanBatchAccepted])
+    async def start_scan_batch(request: ScanBatchRequest | None = None) -> ApiResponse:
+        request = request or ScanBatchRequest()
+        try:
+            batch = await batches.start(product_ids=request.product_ids, requested_by=request.requested_by)
+        except ScanBatchRunningError as error:
+            raise api_error(409, ErrorCode.SCAN_BATCH_RUNNING, str(error)) from error
+        except ValueError as error:
+            raise api_error(400, ErrorCode.VALIDATION_ERROR, str(error)) from error
+        return ok(ScanBatchAccepted(task_id=batch.id, status=batch.status, total=batch.total))
+
+    @app.get("/api/scan-runs/{task_id}", response_model=ApiResponse[ScanBatchResponse])
+    async def get_scan_batch(
+        task_id: str, include_items: Literal["all", "false"] | None = None,
+    ) -> ApiResponse:
+        limit = {"all": None, "false": 0}.get(include_items, 200)
+        result = await batches.get(task_id, item_limit=limit)
+        if result is None:
+            raise api_error(404, ErrorCode.SCAN_BATCH_NOT_FOUND, "未找到扫描批次")
+        batch, items = result
+        return ok(ScanBatchResponse(task_id=batch.id, items=items, **asdict(batch)))
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:

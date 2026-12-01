@@ -13,6 +13,7 @@ from app.monitoring.adapters.demo_scanner import DemoScanner
 from app.monitoring.adapters.memory_repositories import (
     MemoryAlertRepository,
     MemoryProductRepository,
+    MemoryScanBatchRepository,
     MemoryScanRepository,
 )
 from app.monitoring.adapters.ocr_tesseract import TesseractOcrAdapter
@@ -24,12 +25,15 @@ from app.monitoring.adapters.mysql.artifact_repository import SqlAlchemyArtifact
 from app.monitoring.adapters.mysql.repositories import (
     SqlAlchemyAlertRepository,
     SqlAlchemyProductRepository,
+    SqlAlchemyScanBatchRepository,
     SqlAlchemyScanRepository,
 )
 from app.monitoring.api.routes import MonitoringContainer, create_monitoring_app
 from app.monitoring.application.artifact_cleanup import ArtifactCleanup
 from app.monitoring.application.phrase_matching import JsonPhraseSetLoader
 from app.monitoring.application.real_observation import RealObservationFactory
+from app.monitoring.application.scan_batches import ScanBatches
+from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.entrypoints.service import monitoring_lifespan
 from app.monitoring.runtime_config import (
     MonitoringRuntimeConfig,
@@ -55,10 +59,12 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
         scans = SqlAlchemyScanRepository(sessions)
         alerts = SqlAlchemyAlertRepository(sessions)
         artifacts = SqlAlchemyArtifactRepository(sessions)
+        batches = SqlAlchemyScanBatchRepository(sessions)
     else:
         products = MemoryProductRepository(catalog_products)
         scans = MemoryScanRepository()
         alerts = MemoryAlertRepository()
+        batches = MemoryScanBatchRepository()
     artifact_store = LocalArtifactStore(config.artifact_root)
     roi_loader = JsonRoiProfileLoader(config.roi_profiles_path)
     phrase_loader = JsonPhraseSetLoader(config.phrase_sets_path)
@@ -100,6 +106,11 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
         mode="real",
     )
     container.catalog_products = catalog_products
+    container.scan_batches = ScanBatches(batches, HourlyScanRunner(
+        products, container.scan_product, live_only=True,
+        max_concurrency=config.max_concurrency,
+        per_product_timeout_seconds=config.scan_timeout_seconds,
+    ))
     if config.database_url:
         container.database_engine = engine
     if artifacts is not None:

@@ -2,12 +2,46 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Index, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class ScanBatchModel(Base):
+    __tablename__ = "scan_batches"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    total: Mapped[int] = mapped_column(server_default="0")
+    finished_count: Mapped[int] = mapped_column(server_default="0")
+    healthy: Mapped[int] = mapped_column(server_default="0")
+    inventory_risk: Mapped[int] = mapped_column(server_default="0")
+    technical_failure: Mapped[int] = mapped_column(server_default="0")
+    failed_product_ids: Mapped[list[str]] = mapped_column(JSON)
+    requested_by: Mapped[str] = mapped_column(String(120), server_default="")
+    error_code: Mapped[str | None] = mapped_column(String(120))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ScanBatchItemModel(Base):
+    __tablename__ = "scan_batch_items"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "product_id", name="uq_scan_batch_items_batch_product"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("scan_batches.id"), index=True)
+    product_id: Mapped[str] = mapped_column(String(120), index=True)
+    status: Mapped[str] = mapped_column(String(40))
+    error_code: Mapped[str | None] = mapped_column(String(120))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    scan_id: Mapped[str | None] = mapped_column(String(160))
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ProductModel(Base):

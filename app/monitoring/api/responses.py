@@ -1,8 +1,10 @@
+from datetime import datetime
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
 from .errors import ErrorCode
+from app.monitoring.domain.scan_batches import BatchStatus, ScanBatchItem
 
 T = TypeVar("T")
 
@@ -77,3 +79,23 @@ class ScanResultResponse(BaseModel):
     status: str
     scan: ScanResponse
     alert: AlertResponse | None
+
+
+class ScanBatchAccepted(BaseModel):
+    task_id: str
+    status: BatchStatus
+    total: int
+
+
+class ScanBatchResponse(ScanBatchAccepted):
+    finished_count: int
+    healthy: int
+    inventory_risk: int
+    technical_failure: int
+    failed_product_ids: list[str]
+    requested_by: str
+    started_at: datetime
+    finished_at: datetime | None
+    error_code: str | None
+    error_message: str | None
+    items: list[ScanBatchItem]

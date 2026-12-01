@@ -6,9 +6,47 @@ from datetime import datetime, timezone
 
 from app.monitoring.application.ports import ArtifactMetadata, ArtifactRecord, ArtifactRef, DuplicateProductError
 from app.monitoring.domain.models import Alert, AlertArchive, AlertStatus, AlertType, Product, Scan
+from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
 
 
 _TERMINAL_ALERT_STATUSES = (AlertStatus.RESOLVED, AlertStatus.DISMISSED)
+
+
+class MemoryScanBatchRepository:
+    def __init__(self):
+        self.batches: dict[str, ScanBatch] = {}
+        self.items: dict[str, dict[str, ScanBatchItem]] = {}
+
+    async def create(self, batch: ScanBatch) -> None:
+        self.batches[batch.id] = deepcopy(batch)
+        self.items[batch.id] = {}
+
+    async def get(self, task_id: str, *, item_limit: int | None):
+        if task_id not in self.batches:
+            return None
+        items = list(self.items[task_id].values())[:item_limit]
+        return deepcopy(self.batches[task_id]), items
+
+    async def has_running(self) -> bool:
+        return any(batch.status == "running" for batch in self.batches.values())
+
+    async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
+        batch, items = self.batches[task_id], self.items[task_id]
+        if batch.status == "running" and item.product_id not in items:
+            items[item.product_id] = item
+            batch.record(item)
+
+    async def finish(self, task_id: str, finished_at: datetime, error_message: str | None = None) -> None:
+        batch = self.batches[task_id]
+        if batch.status == "running":
+            batch.status = "failed" if error_message else "finished"
+            batch.finished_at = finished_at
+            batch.error_code = "INTERNAL_ERROR" if error_message else None
+            batch.error_message = error_message
+
+    async def recover_interrupted(self, finished_at: datetime, error_message: str) -> None:
+        for batch in self.batches.values():
+            await self.finish(batch.id, finished_at, error_message)
 
 
 class MemoryArtifactRepository:

@@ -5,6 +5,21 @@ from datetime import datetime
 from typing import Protocol
 
 from app.monitoring.domain.models import Alert, AlertArchive, Product, Scan, ScanObservation
+from app.monitoring.domain.scan_batches import ScanBatch, ScanBatchItem
+
+
+class ScanBatchRepository(Protocol):
+    async def create(self, batch: ScanBatch) -> None: ...
+
+    async def get(self, task_id: str, *, item_limit: int | None) -> tuple[ScanBatch, list[ScanBatchItem]] | None: ...
+
+    async def has_running(self) -> bool: ...
+
+    async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None: ...
+
+    async def finish(self, task_id: str, finished_at: datetime, error_message: str | None = None) -> None: ...
+
+    async def recover_interrupted(self, finished_at: datetime, error_message: str) -> None: ...
 
 
 ScanTarget = Product

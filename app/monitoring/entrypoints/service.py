@@ -8,6 +8,7 @@ from typing import AsyncIterator
 from app.monitoring.application.archive_alerts import ArchiveAlerts, run_archive_forever
 from app.monitoring.application.artifact_cleanup import run_artifact_cleanup_forever
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
+from app.monitoring.application.scan_batches import ScanBatches
 from app.monitoring.adapters.mysql.health import check_database
 from app.monitoring.entrypoints.hourly_scan import run_forever
 from app.monitoring.runtime_config import MonitoringRuntimeConfig
@@ -21,6 +22,7 @@ class RuntimeHandles:
     scheduler_enabled: bool
     archive_task: asyncio.Task | None = None
     artifact_cleanup_task: asyncio.Task | None = None
+    scan_batches: ScanBatches | None = None
 
 
 async def start_monitoring_runtime(
@@ -29,8 +31,11 @@ async def start_monitoring_runtime(
     *,
     runner: object | None = None,
 ) -> RuntimeHandles:
+    batches = getattr(container, "scan_batches", None)
+    if batches is not None:
+        await batches.recover_interrupted()
     if config.mode != "real":
-        return RuntimeHandles(asyncio.Event(), None, None, False)
+        return RuntimeHandles(asyncio.Event(), None, None, False, scan_batches=batches)
 
     database_engine = getattr(container, "database_engine", None)
     if database_engine is not None:
@@ -51,13 +56,13 @@ async def start_monitoring_runtime(
     scheduler_task = None
     enabled = bool(config.scheduler_enabled)
     if enabled:
-        scan_runner = runner or HourlyScanRunner(
+        scan_runner = runner or (batches.runner if batches is not None else HourlyScanRunner(
             container.products,
             container.scan_product,
             live_only=getattr(container, "mode", "real") == "real",
             max_concurrency=config.max_concurrency,
             per_product_timeout_seconds=config.scan_timeout_seconds,
-        )
+        ))
         scheduler_task = asyncio.create_task(
             run_forever(
                 scan_runner,
@@ -80,7 +85,7 @@ async def start_monitoring_runtime(
         cleanup_task = asyncio.create_task(run_artifact_cleanup_forever(
             cleanup, interval_seconds=config.artifact_cleanup_interval_seconds, stop_event=stop_event,
         ))
-    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled, archive_task, cleanup_task)
+    return RuntimeHandles(stop_event, scheduler_task, browser_manager, enabled, archive_task, cleanup_task, batches)
 
 
 async def stop_monitoring_runtime(handles: RuntimeHandles) -> None:
@@ -97,6 +102,8 @@ async def stop_monitoring_runtime(handles: RuntimeHandles) -> None:
         handles.scheduler_task.cancel()
         with suppress(asyncio.CancelledError):
             await handles.scheduler_task
+    if handles.scan_batches is not None:
+        await handles.scan_batches.stop()
     if handles.browser_manager is not None:
         await handles.browser_manager.close()
 

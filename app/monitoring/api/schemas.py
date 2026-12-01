@@ -12,6 +12,13 @@ class DemoResultRequest(BaseModel):
     result: Literal["healthy", "inventory_risk", "technical_failure"]
 
 
+class ScanBatchRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    product_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = None
+    requested_by: str = Field(default="", max_length=120)
+
+
 class ProductBatchDeleteRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 

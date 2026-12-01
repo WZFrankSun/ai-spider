@@ -147,6 +147,10 @@ def create_monitoring_app(
             raise api_error(400, ErrorCode.VALIDATION_ERROR, str(error)) from error
         return ok(ScanBatchAccepted(task_id=batch.id, status=batch.status, total=batch.total))
 
+    @app.get("/api/scan-runs", response_model=ApiResponse[str | None])
+    async def running_scan_batch() -> ApiResponse:
+        return ok(await batches.running_id())
+
     @app.get("/api/scan-runs/{task_id}", response_model=ApiResponse[ScanBatchResponse])
     async def get_scan_batch(
         task_id: str, include_items: Literal["all", "false"] | None = None,
@@ -483,6 +487,7 @@ def _product_json(product: Product, *, demo: bool = False) -> dict:
         "store_code": product.store_code,
         "added_by": product.added_by,
         "can_scan": can_scan,
+        "can_batch_scan": supports_live_scan(product),
         "scan_unavailable_reason": reason,
         "target_postal_code": (
             resolve_target_postal_code(product.country) if product.platform == "amazon" else ""

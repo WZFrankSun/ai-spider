@@ -59,10 +59,13 @@ class SqlAlchemyScanBatchRepository:
             ]
 
     async def has_running(self) -> bool:
+        return await self.running_id() is not None
+
+    async def running_id(self) -> str | None:
         async with self.session_factory() as session:
             return await session.scalar(
                 select(ScanBatchModel.id).where(ScanBatchModel.status == "running").limit(1)
-            ) is not None
+            )
 
     async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
         async with self.session_factory() as session, session.begin():

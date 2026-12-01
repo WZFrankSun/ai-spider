@@ -38,6 +38,7 @@ class ProductResponse(BaseModel):
     store_code: str
     added_by: str
     can_scan: bool
+    can_batch_scan: bool
     scan_unavailable_reason: str | None
     target_postal_code: str
     name: str

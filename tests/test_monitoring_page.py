@@ -21,7 +21,7 @@ class MonitoringPageTests(unittest.TestCase):
         container = MonitoringContainer.demo()
         container.alerts = repository
         alert = Alert("alert-archive-fixture", AlertType.PRODUCT_ADD_TO_CART_MISSING,
-                      AlertStatus.RESOLVED, "archive-fixture", metadata={"source": "fixture"})
+                      AlertStatus.RESOLVED, "DE-001", metadata={"source": "fixture"})
 
         async def seed_old_alert():
             await repository.save(alert)
@@ -43,6 +43,7 @@ class MonitoringPageTests(unittest.TestCase):
             client.portal.call(seed_old_alert)
             self.assertEqual(client.post("/api/alerts/archive").json()["data"]["archived_count"], 1)
             alert.failure_count = 4
+            alert.product_id = 'DE-003'
             client.portal.call(seed_old_alert)
 
             def serve(route):
@@ -59,13 +60,17 @@ class MonitoringPageTests(unittest.TestCase):
                     page = browser.new_page()
                     page.route("http://archive.test/**", serve)
                     page.goto("http://archive.test/")
+                    page.get_by_role("button", name="告警事件", exact=True).click()
                     page.locator("#alert-filter").select_option("closed")
-                    expect(page.locator("#alerts")).to_contain_text("archive-fixture")
-                    page.get_by_role("button", name="查看归档").click()
+                    expect(page.locator("#alerts")).to_contain_text("DE-SKU-003")
+                    page.locator("#alerts-view").get_by_label("SKU", exact=True).select_option("DE-SKU-003")
+                    expect(page.locator("#alerts")).to_contain_text("DE-SKU-003")
+                    page.get_by_role("button", name="告警归档", exact=True).click()
                     archived = page.locator("#archived-alert-rows tr")
                     expect(archived).to_have_count(1)
-                    expect(archived.first).to_contain_text("archive-fixture")
+                    expect(archived.first).to_contain_text("DE-SKU-001")
 
+                    page.get_by_role("button", name="告警事件", exact=True).click()
                     button = page.get_by_role("button", name="归档已终结告警")
                     page.once("dialog", lambda dialog: dialog.dismiss())
                     button.click()
@@ -80,9 +85,17 @@ class MonitoringPageTests(unittest.TestCase):
                     page.once("dialog", confirm)
                     button.click()
                     expect(page.get_by_text("已归档 1 条告警")).to_be_visible()
-                    expect(page.locator("#alerts")).not_to_contain_text("archive-fixture")
+                    expect(page.locator("#alerts")).not_to_contain_text("DE-SKU-003")
+                    page.get_by_role("button", name="告警归档", exact=True).click()
                     expect(archived).to_have_count(2)
                     expect(archived.first).to_contain_text("超过保留期")
+                    archive_view = page.locator("#alert-archives")
+                    expect(archive_view.get_by_role("columnheader", name="最近扫描")).to_be_visible()
+                    archive_view.get_by_label("SKU", exact=True).select_option("DE-SKU-001")
+                    expect(archived).to_have_count(1)
+                    expect(archived.first).to_contain_text("DE-SKU-001")
+                    archive_view.get_by_role("button", name="清除筛选").click()
+                    expect(archived).to_have_count(2)
                     self.assertIn("不可撤销", prompts[0])
                     self.assertIsNone(client.portal.call(repository.get, alert.id))
                     rows = client.portal.call(repository.list_archived)
@@ -107,7 +120,7 @@ class MonitoringPageTests(unittest.TestCase):
             "演示结果",
             "商品扫描",
             "告警事件",
-            'id="toggle-alert-archives"',
+            'data-view="archives"',
             'id="archive-terminal-alerts"',
             'id="alert-archives"',
             "标记已处理并验证",
@@ -127,9 +140,9 @@ class MonitoringPageTests(unittest.TestCase):
         ):
             self.assertIn(text, html)
 
-    def test_page_contains_monitoring_status_panel(self):
+    def test_page_removes_runtime_banner(self):
         html = TestClient(create_monitoring_app()).get("/").text
-        self.assertIn("monitoring-status", html)
+        self.assertNotIn('id="monitoring-status"', html)
         self.assertNotIn("前置条件", html)
         self.assertNotIn("扫描航线", html)
 

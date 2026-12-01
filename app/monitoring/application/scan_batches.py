@@ -35,6 +35,9 @@ class ScanBatches:
     async def get(self, task_id: str, *, item_limit: int | None = 200):
         return await self.repository.get(task_id, item_limit=item_limit)
 
+    async def running_id(self) -> str | None:
+        return await self.repository.running_id()
+
     async def recover_interrupted(self) -> None:
         await self.repository.recover_interrupted(datetime.now(timezone.utc), "服务重启中断扫描批次")
 

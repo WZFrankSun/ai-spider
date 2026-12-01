@@ -29,7 +29,10 @@ class MemoryScanBatchRepository:
         return deepcopy(self.batches[task_id]), items
 
     async def has_running(self) -> bool:
-        return any(batch.status == "running" for batch in self.batches.values())
+        return await self.running_id() is not None
+
+    async def running_id(self) -> str | None:
+        return next((batch.id for batch in self.batches.values() if batch.status == "running"), None)
 
     async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
         batch, items = self.batches[task_id], self.items[task_id]

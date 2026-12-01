@@ -44,8 +44,6 @@
     @media (max-width: 760px) { .toast-region { left: 12px; right: 12px; bottom: 12px; width: auto; } main { padding-bottom: 120px; } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
     .demo-result { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .monitoring-status { display:grid; grid-template-columns: 1.2fr 2fr 1fr; gap:16px; align-items:center; margin-bottom:18px; }
-    .status-value { font-size:22px; font-weight:750; margin-top:6px; }
     .filters { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:14px 0; } .filters select { min-width:130px; }
     .evidence { max-width:280px; word-break:break-word; font-size:12px; line-height:1.5; } .evidence a { color:#176c9b; }
     @media (max-width: 760px) { .summary { grid-template-columns: repeat(2, 1fr); } header { padding: 20px; } }
@@ -71,17 +69,46 @@
     .evidence summary { cursor:pointer; }
     .table-scroll { max-width:100%; }
     .fault-details:hover span, .fault-details:focus-within span, .fault-details[open] span { display:block; }
+    [hidden] { display:none !important; }
+    main { display:grid; grid-template-columns: 166px minmax(0, 1fr); gap:18px; margin-top:20px; }
+    .workspace-content { min-width:0; }
+    .workspace-content > section, #scan-view > section { margin-top:0; }
+    .workspace-tabs { position:sticky; top:12px; align-self:start; display:grid; margin:0; padding:12px 10px; border:1px solid var(--line); border-radius:12px; background:#fff; gap:5px; }
+    .workspace-tabs button { text-align:left; border-color:transparent; }
+    .workspace-tabs span { margin:9px 8px 0; }
+    .workspace-tabs [aria-pressed="true"] { border:1px solid #b5d5d9; background:#e9f4f4; }
+    .summary .card { padding:10px 12px; text-align:left; }
+    .metric { font-size:21px; margin-top:4px; display:block; }
+    .market-progress { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; }
+    .market-progress button[aria-pressed="true"], #batch-sidebar { color:#146b73; background:#e9f4f4; }
+    .filters label input[type="checkbox"] { width:auto; }
+    .scan-selected:disabled { background:#e5e9ec; color:#526274; opacity:1; cursor:not-allowed; }
+    .scan-selected:not(:disabled) { background:#18794e; color:white; border-color:#18794e; }
+    .batch-result { padding:9px 12px; background:#e9f4f4; border-radius:7px; margin-bottom:10px; }
+    @media (max-width:760px) {
+      main { grid-template-columns:minmax(0,1fr); gap:10px; padding-inline:10px; }
+      .workspace-tabs { position:static; display:flex; flex-wrap:wrap; }
+      .workspace-tabs span { display:none; }
+    }
   </style>
 </head>
 <body>
   <header><strong>商品加购入口库存风险监控</strong><div class="muted" style="color:#b9cbd5;margin-top:8px">跨境运营监控台 · 关注各市场的加购可用性</div></header>
   <main>
     <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-    <nav class="workspace-tabs" id="workspace-tabs" aria-label="商品工作区" hidden>
+    <nav class="workspace-tabs" id="workspace-tabs" aria-label="监控工作区">
+      <span class="muted">巡检</span>
       <button type="button" data-view="scan" aria-pressed="true">商品扫描</button>
-      <button type="button" data-view="entry" aria-pressed="false">商品录入</button>
-      <button type="button" data-view="manage" aria-pressed="false">商品管理</button>
+      <button type="button" data-view="history">扫描历史</button>
+      <span class="muted">告警</span>
+      <button type="button" data-view="alerts">告警事件</button>
+      <button type="button" data-view="archives">告警归档</button>
+      <span class="muted" data-real-only hidden>商品</span>
+      <button type="button" data-view="entry" data-real-only hidden>商品录入</button>
+      <button type="button" data-view="manage" data-real-only hidden>商品管理</button>
+      <button type="button" id="batch-sidebar" hidden></button>
     </nav>
+    <div class="workspace-content">
     <section id="entry-view" hidden>
       <h2>商品录入</h2>
       <form id="product-entry">
@@ -123,34 +150,53 @@
       </div>
     </section>
     <div id="scan-view">
-    <section id="monitoring-status" class="monitoring-status"><div id="mode-value">读取运行模式…</div></section>
     <div id="summary" class="summary"></div>
     <section>
       <h2>商品扫描</h2>
-      <p class="muted">每次扫描都保留时间、耗时、OCR 匹配词和截图证据。技术故障不会创建库存风险告警，也不会自动关闭已有告警。</p>
       <div class="filters"><label for="country-filter">站点</label><select id="country-filter"><option value="all">全部</option></select><label for="store-filter">店铺代码</label><select id="store-filter"><option value="all">全部</option></select><label for="sku-filter">筛选 SKU</label><input id="sku-filter" type="search"><label class="muted">筛选状态</label><select id="status-filter"><option value="all">全部</option><option value="healthy">健康</option><option value="inventory_risk">库存风险</option><option value="technical_failure">技术故障</option></select></div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table class="wide-table"><thead><tr><th>序号</th><th>平台</th><th>店铺代码</th><th>站点</th><th>ASIN</th><th>SKU</th><th>Location</th><th>商品名</th><th>URL</th><th>添加人</th><th>状态</th><!-- demo:start --><th>演示结果</th><!-- demo:end --><th>最近扫描</th><th class="numeric">耗时</th><th>OCR 证据 / 截图证据</th><th>操作</th></tr></thead><tbody id="products"></tbody></table></div>
+      <div class="filters">
+        <label for="adder-filter">添加人</label><select id="adder-filter"><option value="">全部</option></select>
+        <label for="scan-date">最近扫描日期</label><input id="scan-date" type="date">
+        <label><input id="never-scanned" type="checkbox"> 从未扫描</label>
+        <button id="reset-scan-filters" type="button">清除筛选</button>
+      </div>
+      <div class="manage-actions">
+        <button id="scan-all" type="button" class="primary" hidden></button>
+        <button id="scan-select" type="button" aria-pressed="false">批量选择</button>
+        <button id="scan-selected" type="button" class="scan-selected" hidden disabled>扫描所选</button>
+        <span id="scan-count" class="muted"></span>
+      </div>
+      <div id="batch-result" class="batch-result" role="status" hidden></div>
+      <p id="batch-notice" class="muted" hidden></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table class="wide-table"><thead><tr><th id="scan-select-column" scope="col" hidden><input id="scan-select-visible" type="checkbox" aria-label="选择全部可见商品"></th><th>序号</th><th>平台</th><th>店铺代码</th><th>站点</th><th>ASIN</th><th>SKU</th><th>Location</th><th>商品名</th><th>URL</th><th>添加人</th><th>状态</th><!-- demo:start --><th>演示结果</th><!-- demo:end --><th>最近扫描</th><th class="numeric">耗时</th><th>OCR 证据 / 截图证据</th><th>操作</th></tr></thead><tbody id="products"></tbody></table></div>
     </section>
-    <section>
+    </div>
+    <section id="alerts-view" hidden>
       <h2>告警事件</h2>
       <div class="filters"><label for="alert-filter">告警状态</label><select id="alert-filter"><option value="active">活动告警</option><option value="closed">已关闭</option></select></div>
       <div class="filters">
-        <button id="toggle-alert-archives" type="button" aria-expanded="false" aria-controls="alert-archives">查看归档</button>
         <button id="archive-terminal-alerts" type="button" data-operation="archive-alerts">归档已终结告警</button>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table><thead><tr><th>类型</th><th>商品</th><th>状态</th><th class="numeric">失败次数</th><th>操作</th></tr></thead><tbody id="alerts"></tbody></table></div>
-      <div id="alert-archives" hidden>
-        <h3>告警归档</h3>
+      <div class="filters" data-alert-filters="alerts-view"><label>平台 <select aria-label="平台" data-alert-field="platform"><option value="">全部</option></select></label><label>店铺代码 <select aria-label="店铺代码" data-alert-field="store_code"><option value="">全部</option></select></label><label>站点 <select aria-label="站点" data-alert-field="country"><option value="">全部</option></select></label><label>SKU <select aria-label="SKU" data-alert-field="sku"><option value="">全部</option></select></label><label>ASIN <select aria-label="ASIN" data-alert-field="asin"><option value="">全部</option></select></label><label>添加人 <select aria-label="添加人" data-alert-field="added_by"><option value="">全部</option></select></label><label>最近扫描日期 <select aria-label="最近扫描日期" data-alert-field="date"><option value="">全部</option></select></label><button type="button" data-clear-alert-filters>清除筛选</button></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table><thead><tr><th>序号</th><th>类型</th><th>平台</th><th>店铺代码</th><th>站点</th><th>SKU</th><th>ASIN</th><th>商品</th><th>最近扫描</th><th>添加人</th><th>状态</th><th class="numeric">失败次数</th><th>操作</th></tr></thead><tbody id="alerts"></tbody></table></div>
+    </section>
+    <section id="alert-archives" hidden>
+        <h2>告警归档</h2>
+      <div class="filters" data-alert-filters="alert-archives"><label>平台 <select aria-label="平台" data-alert-field="platform"><option value="">全部</option></select></label><label>店铺代码 <select aria-label="店铺代码" data-alert-field="store_code"><option value="">全部</option></select></label><label>站点 <select aria-label="站点" data-alert-field="country"><option value="">全部</option></select></label><label>SKU <select aria-label="SKU" data-alert-field="sku"><option value="">全部</option></select></label><label>ASIN <select aria-label="ASIN" data-alert-field="asin"><option value="">全部</option></select></label><label>添加人 <select aria-label="添加人" data-alert-field="added_by"><option value="">全部</option></select></label><label>最近扫描日期 <select aria-label="最近扫描日期" data-alert-field="date"><option value="">全部</option></select></label><button type="button" data-clear-alert-filters>清除筛选</button></div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="告警归档列表">
-          <table><thead><tr><th>类型</th><th>商品</th><th>状态</th><th class="numeric">失败次数</th><th>归档时间</th><th>归档原因</th></tr></thead>
+          <table><thead><tr><th>序号</th><th>类型</th><th>平台</th><th>店铺代码</th><th>站点</th><th>SKU</th><th>ASIN</th><th>商品</th><th>最近扫描</th><th>添加人</th><th>状态</th><th class="numeric">失败次数</th><th>归档时间</th><th>归档原因</th></tr></thead>
           <tbody id="archived-alert-rows"></tbody></table>
         </div>
-      </div>
     </section>
     <section id="sku-history" hidden>
       <h2 id="sku-history-title">扫描历史</h2>
-      <button id="close-history" type="button">收起历史</button>
-      <p class="muted">每次扫描独立保留截图证据，历史记录不会被下一次扫描覆盖。</p>
+      <div class="filters" id="history-filters">
+        <label>日期 <input id="history-date" type="date"></label>
+        <label>站点 <select id="history-country"><option value="all">全部</option></select></label>
+        <label>SKU <input id="history-sku" type="search"></label>
+        <label>结果 <select id="history-status"><option value="">全部</option><option value="healthy">健康</option><option value="inventory_risk">库存风险</option><option value="technical_failure">技术故障</option></select></label>
+        <button id="close-history" type="button" hidden>查看全部历史</button>
+      </div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="数据表"><table class="wide-table"><thead><tr><th>平台</th><th>店铺代码</th><th>站点</th><th>ASIN</th><th>SKU</th><th>商品名</th><th>URL</th><th>历史状态</th><th>扫描时间</th><th>OCR 证据 / 截图证据</th></tr></thead><tbody id="scan-history"></tbody></table></div>
     </section>
     </div>
@@ -264,28 +310,127 @@
     }
     let cachedProducts = [];
     let cachedScans = [];
+    let cachedAlerts = [];
+    let scanSelection = false;
+    const scanSelected = new Set();
+    const byId = id => document.getElementById(id);
+    let currentView = 'scan';
+    let todayOnly = false;
+    let batch = null;
+    let batchSubmitting = false;
+    let batchCountry = '';
+    function dayKey(value = new Date()) {
+      const date = new Date(value);
+      return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0')].join('-');
+    }
+    function stationProducts() {
+      const country = byId('country-filter').value;
+      return cachedProducts.filter(p => p.country === country && p.can_batch_scan !== false);
+    }
+    function renderSummary() {
+      const today = dayKey();
+      const monitored = cachedProducts.filter(p => p.can_batch_scan !== false);
+      const scanned = monitored.filter(p => p.latest_scan && dayKey(p.latest_scan.finished_at) === today);
+      const risk = scanned.filter(p => p.latest_scan.status === 'inventory_risk').length;
+      const faults = scanned.filter(p => p.latest_scan.status === 'technical_failure').length;
+      const open = cachedAlerts.filter(a => activeAlertStates.has(a.status)).length;
+      byId('summary').innerHTML = [
+        ['今日已扫 / 应扫', `${scanned.length} / ${monitored.length}`, 'all'],
+        ['今日库存风险', risk, 'inventory_risk'], ['今日技术故障 · 待补扫', faults, 'technical_failure'],
+        ['待处理告警', open, 'alerts'],
+      ].map(([label, count, action]) => `<button class="card" type="button" data-summary="${action}">${label}<strong class="metric">${count}</strong></button>`).join('')
+        + '<div class="market-progress" aria-label="各站今日已扫商品数和应扫商品总数">'  + entryCountries.filter(country => monitored.some(p => p.country === country)).map(country => {
+          const done = scanned.filter(p => p.country === country).length;
+          const total = monitored.filter(p => p.country === country).length;
+          return `<button type="button" data-market="${country}" aria-pressed="${byId('country-filter').value === country}">${esc(marketNames[country] || country)} · 已扫 ${done}/${total}</button>`;
+        }).join('') + '</div>';
+    }
+    function updateScanControls(visible) {
+      const candidates = visible.filter(p => p.can_batch_scan !== false);
+      const allowed = new Set(candidates.map(p => p.id));
+      for (const id of scanSelected) if (!allowed.has(id)) scanSelected.delete(id);
+      const all = byId('scan-all');
+      const selected = byId('scan-selected');
+      const station = stationProducts();
+      const country = byId('country-filter').value;
+      const busy = batchSubmitting || batch?.status === 'running';
+      all.hidden = country === 'all';
+      all.disabled = busy || !station.length;
+      all.textContent = `扫描${marketNames[country] || country}站全部 ${station.length} 件`;
+      selected.hidden = !scanSelection;
+      selected.disabled = busy || !scanSelected.size;
+      selected.textContent = scanSelected.size ? `扫描所选 ${scanSelected.size} 件` : '扫描所选';
+      byId('scan-select-column').hidden = !scanSelection;
+      byId('scan-select').setAttribute('aria-pressed', scanSelection);
+      byId('scan-select').textContent = scanSelection ? '退出批量选择' : '批量选择';
+      const selectAll = byId('scan-select-visible');
+      selectAll.checked = candidates.length > 0 && candidates.every(p => scanSelected.has(p.id));
+      selectAll.indeterminate = scanSelected.size > 0 && !selectAll.checked;
+      selectAll.disabled = !candidates.length;
+      byId('scan-count').textContent = `显示 ${visible.length} 件`;
+      const elsewhere = country !== 'all' && batchCountry !== 'all' && country !== batchCountry;
+      const notice = byId('batch-notice');
+      notice.hidden = !elsewhere || batch?.status !== 'running';
+      notice.textContent = notice.hidden ? '' : `${marketNames[batchCountry] || batchCountry}站批次仍在运行，可在侧栏查看进度。完成后可发起本站扫描。`;
+      byId('batch-result').hidden = !batch || elsewhere;
+
+    }
     let historyProductId = null;
     async function render() {
       const [products, alerts, runtime] = await Promise.all([json('/api/products'), json('/api/alerts'), json('/api/monitoring/status')]);
       cachedProducts = products;
-      document.querySelector('#workspace-tabs').hidden = runtime.mode !== 'real';
+      cachedAlerts = alerts;
+      document.querySelectorAll('[data-real-only]').forEach(node => node.hidden = runtime.mode !== 'real');
       const storeSelect = document.querySelector('#store-filter');
       const selectedStore = storeSelect.value;
       const stores = [...new Set(products.map(product => product.store_code).filter(Boolean))].sort();
       storeSelect.innerHTML = '<option value="all">全部</option>' + stores.map(store => `<option>${esc(store)}</option>`).join('');
       if (stores.includes(selectedStore)) storeSelect.value = selectedStore;
-      document.querySelector('#mode-value').textContent = `${runtime.mode === 'demo' ? 'Demo 演示' : 'Real 真实输入'} · ${runtime.input_mode}`;
-      document.querySelector('#summary').innerHTML = [['监控商品', products.length], ['德国', products.filter(p => p.country === 'DE').length], ['意大利', products.filter(p => p.country === 'IT').length], ['法国', products.filter(p => p.country === 'FR').length], ['当前告警', alerts.filter(a => activeAlertStates.has(a.status)).length]].map(([label, value]) => `<div class="card"><div class="muted">${label}</div><div class="metric">${value}</div></div>`).join('');
-      const country = document.querySelector('#country-filter')?.value || 'all';
-      const filterStatus = document.querySelector('#status-filter')?.value || 'all';
-      const store = document.querySelector('#store-filter').value;
-      const sku = document.querySelector('#sku-filter').value.trim().toLowerCase();
-      document.querySelector('#products').innerHTML = products.filter(p =>
-        (country === 'all' || p.country === country) &&
-        (store === 'all' || p.store_code === store) &&
-        (filterStatus === 'all' || p.status === filterStatus) &&
-        p.sku.toLowerCase().includes(sku)
-      ).map((p, index) => {
+      const adder = byId('adder-filter');
+      const previousAdder = adder.value;
+      const adders = [...new Set(products.map(product => product.added_by).filter(Boolean))].sort();
+      adder.innerHTML = '<option value="">全部</option>' + adders.map(name => `<option>${esc(name)}</option>`).join('');
+      if (adders.includes(previousAdder)) adder.value = previousAdder;
+      renderScan();
+      renderAlerts();
+      if (currentView === 'archives') renderAlertTable(true);
+      if (currentView === 'history') await refreshHistory();
+      for (const button of document.querySelectorAll('[data-operation]')) {
+        if (activeOperations.has(button.dataset.operation)) button.disabled = true;
+      }
+      window.clearTimeout(scanRefreshTimer);
+      if (batch?.status !== 'running' && products.some(product => product.status === 'scanning')) {
+        scanRefreshTimer = window.setTimeout(async () => {
+          try {
+            await render();
+          } catch (error) {
+            showToast(errorMessage(error), 'error');
+          }
+        }, 3000);
+      }
+    }
+    function visibleScanProducts() {
+      const country = byId('country-filter').value;
+      const status = byId('status-filter').value;
+      const store = byId('store-filter').value;
+      const sku = byId('sku-filter').value.trim().toLowerCase();
+      const adder = byId('adder-filter').value;
+      const date = todayOnly ? dayKey() : byId('scan-date').value;
+      const never = byId('never-scanned').checked;
+      return cachedProducts.filter(p => {
+        const scan = p.latest_scan;
+        return (country === 'all' || p.country === country) && (store === 'all' || p.store_code === store) &&
+          (status === 'all' || (todayOnly ? scan?.status : p.status) === status) &&
+          p.sku.toLowerCase().includes(sku) && (!adder || p.added_by === adder) &&
+          (!never || !scan) && (!date || (scan && dayKey(scan.finished_at) === date));
+      });
+    }
+    function renderScan() {
+      const visible = visibleScanProducts();
+      updateScanControls(visible);
+      renderSummary();
+      byId('products').innerHTML = visible.map((p, index) => {
         const scan = p.latest_scan || {};
         const scanning = p.status === 'scanning' || scanStarts.has(p.id);
         const status = scanning ? 'scanning' : p.status;
@@ -295,26 +440,8 @@
           ? `<div>上次已确认：${esc(labels[reliable.status])} <time datetime="${esc(reliable.finished_at)}">${esc(new Date(reliable.finished_at).toLocaleString())}</time></div>`
           : '<div>暂无已确认结果</div>') : '';
         const time = formatScanTime(scan, p.id);
-        return `<tr data-product-id="${esc(p.id)}"><td>${index + 1}</td>${productCells(p, true)}<td>${esc(p.added_by || '未填写')}</td><td class="record-state">${scanStatus(status, scanning ? {} : scan, 'status-' + p.id)}${previous}${confirmed}</td>/* demo:start */<td><div class="demo-result"><select id="result-${esc(p.id)}"><option value="healthy">健康</option><option value="inventory_risk">库存异常</option><option value="technical_failure">技术故障</option></select><button data-operation="demo-result:${esc(p.id)}" onclick="setResult('${esc(p.id)}', this)">设置</button></div></td>/* demo:end */<td class="record-time" data-last-scan="${esc(time.time)}">${esc(time.label)}</td><td class="numeric" data-scan-duration="${esc(time.duration)}">${esc(time.duration)}</td><td class="scan-evidence evidence" data-evidence="${esc(p.id)}">${scanEvidence(scan)}</td><td class="record-actions">${p.can_scan === false ? `<span class="muted" tabindex="0" title="${esc(p.scan_unavailable_reason || '暂未接通 Live 扫描')}">${esc(p.scan_unavailable_reason || '暂未支持')}</span>` : `<button class="primary" data-operation="scan:${esc(p.id)}" onclick="scan('${esc(p.id)}', this)" ${scanning ? 'disabled' : ''}>立即扫描</button>`} <button type="button" data-history-product="${esc(p.id)}">查看历史</button></td></tr>`;
-      }).join('');
-      const showActive = document.querySelector('#alert-filter').value === 'active';
-      const displayedAlerts = alerts.filter(alert => activeAlertStates.has(alert.status) === showActive);
-      const productsById = new Map(products.map(product => [product.id, product]));
-      document.querySelector('#alerts').innerHTML = displayedAlerts.length ? displayedAlerts.map(a => `<tr><td>${esc(a.type)}</td><td>${esc(productsById.has(a.product_id) ? productLabel(productsById.get(a.product_id)) + ' · ' + productsById.get(a.product_id).country : a.product_id)}</td><td><span class="pill ${statusClass(a.status)}">${labels[a.status] || esc(a.status)}</span></td><td class="numeric">${a.failure_count}</td><td>${!activeAlertStates.has(a.status) ? '—' : `<button data-operation="verify:${esc(a.id)}" onclick="verify('${esc(a.id)}', this)">标记已处理并验证</button>`}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">暂无告警</td></tr>';
-      await refreshHistory();
-      for (const button of document.querySelectorAll('[data-operation]')) {
-        if (activeOperations.has(button.dataset.operation)) button.disabled = true;
-      }
-      window.clearTimeout(scanRefreshTimer);
-      if (products.some(product => product.status === 'scanning')) {
-        scanRefreshTimer = window.setTimeout(async () => {
-          try {
-            await render();
-          } catch (error) {
-            showToast(errorMessage(error), 'error');
-          }
-        }, 3000);
-      }
+        return `<tr data-product-id="${esc(p.id)}">${scanSelection ? `<td><input type="checkbox" data-scan-choice value="${esc(p.id)}" aria-label="选择 ${esc(p.sku)}" ${p.can_batch_scan === false ? 'disabled' : ''} ${scanSelected.has(p.id) ? 'checked' : ''}></td>` : ''}<td>${index + 1}</td>${productCells(p, true)}<td>${esc(p.added_by || '未填写')}</td><td class="record-state">${scanStatus(status, scanning ? {} : scan, 'status-' + p.id)}${previous}${confirmed}</td>/* demo:start */<td><div class="demo-result"><select id="result-${esc(p.id)}"><option value="healthy">健康</option><option value="inventory_risk">库存异常</option><option value="technical_failure">技术故障</option></select><button data-operation="demo-result:${esc(p.id)}" onclick="setResult('${esc(p.id)}', this)">设置</button></div></td>/* demo:end */<td class="record-time" data-last-scan="${esc(time.time)}">${esc(time.label)}</td><td class="numeric" data-scan-duration="${esc(time.duration)}">${esc(time.duration)}</td><td class="scan-evidence evidence" data-evidence="${esc(p.id)}">${scanEvidence(scan)}</td><td class="record-actions">${p.can_scan === false ? `<span class="muted" tabindex="0" title="${esc(p.scan_unavailable_reason || '暂未接通 Live 扫描')}">${esc(p.scan_unavailable_reason || '暂未支持')}</span>` : `<button class="primary" data-operation="scan:${esc(p.id)}" onclick="scan('${esc(p.id)}', this)" ${scanning ? 'disabled' : ''}>立即扫描</button>`} <button type="button" data-history-product="${esc(p.id)}">查看历史</button></td></tr>`;
+      }).join('') || '<tr><td colspan="20" class="muted">没有符合筛选条件的商品</td></tr>';
     }
     function productCells(product, showLocation = false) {
       const link = /^https:\/\//i.test(product.url)
@@ -376,49 +503,46 @@
     });
 
     function renderHistory() {
-      const section = document.querySelector('#sku-history');
-      const product = [...cachedProducts, ...managedProducts].find(item => item.id === historyProductId);
-      section.hidden = !product;
-      if (!product) return;
-      document.querySelector('#sku-history-title').textContent = `扫描历史 · ${productLabel(product)}`;
-      const scans = cachedScans
-        .filter(scan => scan.product_id === product.id)
-        .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
-      document.querySelector('#scan-history').innerHTML = scans.length ? scans.map(scan => `<tr>
-        ${productCells(product)}
+      const products = new Map([...cachedProducts, ...managedProducts].map(item => [item.id, item]));
+      const product = products.get(historyProductId);
+      byId('sku-history-title').textContent = product ? `扫描历史 · ${productLabel(product)}` : '扫描历史';
+      byId('close-history').hidden = !historyProductId;
+      const country = byId('history-country').value;
+      const sku = byId('history-sku').value.trim().toLowerCase();
+      const status = byId('history-status').value;
+      const date = byId('history-date').value;
+      const rows = cachedScans.filter(scan => {
+        const item = products.get(scan.product_id);
+        return (country === 'all' || item?.country === country) &&
+          (!sku || (item?.sku || scan.product_id).toLowerCase().includes(sku)) &&
+          (!status || scan.status === status) && (!date || dayKey(scan.finished_at) === date);
+      }).sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at));
+      byId('scan-history').innerHTML = rows.map(scan => `<tr>
+        ${products.has(scan.product_id) ? productCells(products.get(scan.product_id)) : `<td colspan="7">${esc(scan.product_id)}</td>`}
         <td class="record-state">${scanStatus(scan.status, scan)}</td>
-        <td class="record-time">${esc(new Date(scan.started_at).toLocaleString())}</td>
+        <td class="record-time">${esc(new Date(scan.finished_at).toLocaleString())}</td>
         <td class="evidence">${scanEvidence(scan)}</td>
-      </tr>`).join('') : '<tr><td colspan="10" class="muted">暂无扫描历史</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="10" class="muted">暂无扫描历史</td></tr>';
     }
     async function refreshHistory() {
       const id = historyProductId;
-      if (id) {
-        const rows = await json('/api/scans?product_id=' + encodeURIComponent(id));
-        if (id !== historyProductId) return;
-        cachedScans = rows;
-      }
+      const rows = await json('/api/scans' + (id ? '?product_id=' + encodeURIComponent(id) : ''));
+      if (id !== historyProductId || currentView !== 'history') return;
+      cachedScans = rows;
       renderHistory();
     }
-    async function openProductHistory(event) {
+    function openProductHistory(event) {
       const button = event.target.closest('[data-history-product]');
       if (!button) return;
-      switchView('scan');
-      historyProductId = button.dataset.historyProduct;
-      cachedScans = [];
-      try {
-        await refreshHistory();
-      } catch (error) {
-        showToast(errorMessage(error), 'error');
-        return;
-      }
-      document.querySelector('#sku-history').scrollIntoView();
+      byId('history-date').value = '';
+      byId('history-country').value = 'all';
+      byId('history-sku').value = '';
+      byId('history-status').value = '';
+      switchView('history', button.dataset.historyProduct);
     }
-    document.querySelector('#products').addEventListener('click', openProductHistory);
-    document.querySelector('#close-history').addEventListener('click', () => {
-      historyProductId = null;
-      renderHistory();
-    });
+    byId('products').addEventListener('click', openProductHistory);
+    byId('close-history').addEventListener('click', () => switchView('history'));
+    byId('history-filters').addEventListener('input', renderHistory);
     function formatScanTime(scan, productId) {
       const localStart = scanStarts.get(productId);
       if (localStart && !scan?.finished_at) {
@@ -503,34 +627,69 @@
         await refreshAfterAction();
       }
     }
-    document.querySelector('#alert-filter').addEventListener('change', refreshAfterAction);
-    const archivePanel = document.querySelector('#alert-archives');
-    const archiveToggle = document.querySelector('#toggle-alert-archives');
-    const archiveRows = document.querySelector('#archived-alert-rows');
+    const archivePanel = byId('alert-archives');
+    let archivedAlerts = [];
     const archiveReasons = { retention_expired: '超过保留期', manual: '手动归档' };
 
-    async function loadArchivedAlerts() {
-      const rows = await json('/api/alerts/archived');
-      const productsById = new Map(cachedProducts.map(product => [product.id, product]));
-      archiveRows.innerHTML = rows.map(row => {
-        const product = productsById.get(row.product_id);
-        const name = product ? productLabel(product) + ' · ' + product.country : row.product_id;
-        return `<tr><td>${esc(row.type)}</td><td>${esc(name)}</td><td>${esc(labels[row.status] || row.status)}</td><td class="numeric">${esc(row.failure_count)}</td><td>${esc(new Date(row.archived_at).toLocaleString())}</td><td>${esc(archiveReasons[row.archive_reason] || row.archive_reason)}</td></tr>`;
-      }).join('') || '<tr><td colspan="6" class="muted">暂无归档告警</td></tr>';
-    }
-
-    archiveToggle.addEventListener('click', async () => {
-      archivePanel.hidden = !archivePanel.hidden;
-      archiveToggle.setAttribute('aria-expanded', String(!archivePanel.hidden));
-      archiveToggle.textContent = archivePanel.hidden ? '查看归档' : '隐藏归档';
-      if (!archivePanel.hidden) {
-        try {
-          await loadArchivedAlerts();
-        } catch (error) {
-          showToast(`归档列表加载失败：${errorMessage(error)}`, 'error');
+    function renderAlertTable(archived) {
+      const area = byId(archived ? 'alert-archives' : 'alerts-view');
+      const body = byId(archived ? 'archived-alert-rows' : 'alerts');
+      const products = new Map([...managedProducts, ...cachedProducts].map(product => [product.id, product]));
+      const showActive = byId('alert-filter').value === 'active';
+      const source = archived ? archivedAlerts : cachedAlerts.filter(a => activeAlertStates.has(a.status) === showActive);
+      const rows = source.map(alert => {
+        const product = products.get(alert.product_id) || {};
+        const timestamp = product.latest_scan?.finished_at;
+        return {alert, product, timestamp, date: timestamp ? dayKey(timestamp) : ''};
+      });
+      const fieldValue = (row, field) => field === 'date' ? row.date : row.product[field];
+      const constraints = [];
+      for (const select of area.querySelectorAll('[data-alert-field]')) {
+        const field = select.dataset.alertField;
+        const previous = select.value;
+        const choices = [...new Set(rows.map(row => fieldValue(row, field)).filter(Boolean))].sort();
+        if (field === 'date') choices.reverse();
+        const existing = [...select.options].slice(1);
+        if (existing.length !== choices.length || existing.some((option, index) => option.value !== choices[index])) {
+          select.replaceChildren(new Option('全部', ''), ...choices.map(value =>
+            new Option(field === 'country' ? (marketNames[value] || value) : value, value)));
+        }
+        if (choices.includes(previous)) {
+          select.value = previous;
+          constraints.push([field, previous]);
         }
       }
+      const filtered = rows.filter(row => constraints.every(([field, value]) => fieldValue(row, field) === value));
+      body.innerHTML = filtered.map(({alert, product, timestamp}, index) => {
+        const cells = ['platform', 'store_code', 'country', 'sku', 'asin'].map(key => `<td class="record-key">${esc(product[key] || '—')}</td>`).join('');
+        const action = archived
+          ? `<td class="record-time">${esc(new Date(alert.archived_at).toLocaleString())}</td><td>${esc(archiveReasons[alert.archive_reason] || alert.archive_reason)}</td>`
+          : `<td class="record-actions">${activeAlertStates.has(alert.status) ? `<button data-verify-alert="${esc(alert.id)}" data-operation="verify:${esc(alert.id)}" ${activeOperations.has('verify:' + alert.id) ? 'disabled' : ''}>标记已处理并验证</button>` : '—'}</td>`;
+        return `<tr><td>${index + 1}</td><td>${esc(alert.type)}</td>${cells}<td class="record-name">${esc(product.name || alert.product_id)}</td>
+          <td class="record-time">${timestamp ? esc(new Date(timestamp).toLocaleString()) : '—'}</td><td>${esc(product.added_by || '—')}</td>
+          <td><span class="pill ${statusClass(alert.status)}">${esc(labels[alert.status] || alert.status)}</span></td>
+          <td class="numeric">${esc(alert.failure_count)}</td>${action}</tr>`;
+      }).join('') || `<tr><td colspan="${archived ? 14 : 13}" class="muted">暂无${archived ? '归档' : ''}告警</td></tr>`;
+    }
+    function renderAlerts() { renderAlertTable(false); }
+    byId('alert-filter').addEventListener('change', renderAlerts);
+    byId('alerts').addEventListener('click', event => {
+      const button = event.target.closest('[data-verify-alert]');
+      if (button) verify(button.dataset.verifyAlert, button);
     });
+    document.querySelectorAll('[data-alert-filters]').forEach(form => {
+      const archived = form.dataset.alertFilters === 'alert-archives';
+      form.addEventListener('change', () => renderAlertTable(archived));
+      form.querySelector('[data-clear-alert-filters]').addEventListener('click', () => {
+        form.querySelectorAll('select').forEach(select => select.value = '');
+        renderAlertTable(archived);
+      });
+    });
+
+    async function loadArchivedAlerts() {
+      archivedAlerts = await json('/api/alerts/archived');
+      renderAlertTable(true);
+    }
 
     document.querySelector('#archive-terminal-alerts').addEventListener('click', async event => {
       const button = event.currentTarget;
@@ -554,9 +713,12 @@
     });
 
     const entryForm = document.querySelector('#product-entry');
-    const marketOptions = __ENTRY_COUNTRIES__.map(market => `<option>${market}</option>`).join('');
+    const entryCountries = __ENTRY_COUNTRIES__;
+    const marketNames = {DE:'德国', IT:'意大利', FR:'法国', ES:'西班牙', GB:'英国', NL:'荷兰', SE:'瑞典', BE:'比利时', PL:'波兰'};
+    const marketOptions = entryCountries.map(market => `<option>${market}</option>`).join('');
     entryForm.elements.country.innerHTML = '<option value="">请选择站点</option>' + marketOptions;
     document.querySelector('#country-filter').insertAdjacentHTML('beforeend', marketOptions);
+    byId('history-country').insertAdjacentHTML('beforeend', marketOptions);
 
     const manageFilters = document.querySelector('#manage-filters');
     const manageSelect = document.querySelector('#manage-select');
@@ -660,7 +822,23 @@
       }
     });
 
-    function switchView(view) {
+    function switchView(view, productId = null) {
+      currentView = view;
+      byId('alerts-view').hidden = view !== 'alerts';
+      archivePanel.hidden = view !== 'archives';
+      byId('sku-history').hidden = view !== 'history';
+      if (view === 'archives') loadArchivedAlerts().catch(error => showToast(errorMessage(error), 'error'));
+      if (view === 'history') {
+        historyProductId = productId;
+        cachedScans = [];
+        renderHistory();
+        byId('scan-history').innerHTML = '<tr><td colspan="10">加载中…</td></tr>';
+        refreshHistory().catch(error => {
+          if (currentView === 'history') {
+            byId('scan-history').innerHTML = `<tr><td colspan="10">${esc(errorMessage(error))}</td></tr>`;
+          }
+        });
+      }
       document.querySelector('#entry-view').hidden = view !== 'entry';
       document.querySelector('#scan-view').hidden = view !== 'scan';
       document.querySelector('#manage-view').hidden = view !== 'manage';
@@ -703,6 +881,7 @@
     });
     viewCreated.addEventListener('click', async () => {
       switchView('scan');
+      clearScanFilters();
       document.querySelector('#country-filter').value = createdProduct.country;
       document.querySelector('#store-filter').value = 'all';
       document.querySelector('#status-filter').value = 'all';
@@ -710,11 +889,146 @@
       await refreshAfterAction();
       document.querySelector(`[data-product-id="${CSS.escape(createdProduct.id)}"]`)?.scrollIntoView();
     });
-    document.querySelector('#store-filter').addEventListener('change', refreshAfterAction);
-    document.querySelector('#sku-filter').addEventListener('change', refreshAfterAction);
-    document.querySelector('#country-filter').addEventListener('change', render);
-    document.querySelector('#status-filter').addEventListener('change', render);
-    render().catch(error => { document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card">加载失败：${esc(error.message)}</div>`); });
+    function clearScanFilters() {
+      for (const id of ['country-filter', 'store-filter', 'status-filter']) byId(id).value = 'all';
+      for (const id of ['sku-filter', 'adder-filter', 'scan-date']) byId(id).value = '';
+      byId('never-scanned').checked = false;
+      byId('scan-date').disabled = false;
+      todayOnly = false;
+      scanSelected.clear();
+    }
+    byId('reset-scan-filters').onclick = () => { clearScanFilters(); renderScan(); };
+    byId('summary').addEventListener('click', event => {
+      const market = event.target.closest('[data-market]');
+      const action = event.target.closest('[data-summary]')?.dataset.summary;
+      if (market) {
+        byId('country-filter').value = market.dataset.market;
+        scanSelected.clear();
+      } else if (action === 'alerts') {
+        byId('alert-filter').value = 'active';
+        switchView('alerts');
+        refreshAfterAction();
+        return;
+      } else if (action) {
+        clearScanFilters();
+        todayOnly = action !== 'all';
+        if (todayOnly) {
+          byId('status-filter').value = action;
+          byId('scan-date').value = dayKey();
+        }
+      }
+      renderScan();
+    });
+    for (const id of ['store-filter', 'sku-filter', 'country-filter', 'status-filter', 'adder-filter', 'scan-date', 'never-scanned']) {
+      byId(id).addEventListener('input', () => {
+        if (id === 'country-filter') scanSelected.clear();
+        if (id === 'scan-date' || id === 'status-filter') todayOnly = false;
+        if (id === 'never-scanned') {
+          byId('scan-date').disabled = byId(id).checked;
+          if (byId(id).checked) byId('scan-date').value = '';
+          todayOnly = false;
+        }
+        renderScan();
+      });
+    }
+    byId('scan-select').onclick = () => {
+      scanSelection = !scanSelection;
+      scanSelected.clear();
+      renderScan();
+    };
+    byId('products').addEventListener('change', event => {
+      if (!event.target.matches('[data-scan-choice]')) return;
+      const {value, checked} = event.target;
+      if (checked) scanSelected.add(value); else scanSelected.delete(value);
+      updateScanControls(visibleScanProducts());
+    });
+    byId('scan-select-visible').onchange = event => {
+      scanSelected.clear();
+      if (event.target.checked) {
+        for (const p of visibleScanProducts()) if (p.can_batch_scan !== false) scanSelected.add(p.id);
+      }
+      renderScan();
+      byId('scan-select-visible').focus();
+    };
+
+    let batchTimer;
+    let pollingBatch = false;
+    let rememberedBatch;
+    try { rememberedBatch = JSON.parse(localStorage.getItem('monitoring.batch') || 'null'); } catch {}
+    function rememberBatch(taskId, country) {
+      rememberedBatch = {taskId, country};
+      try { localStorage.setItem('monitoring.batch', JSON.stringify(rememberedBatch)); } catch {}
+    }
+    function showBatch() {
+      const side = byId('batch-sidebar');
+      const result = byId('batch-result');
+      side.hidden = !batch;
+      if (batch) {
+        const name = batchCountry === 'all' ? '所选商品' : (marketNames[batchCountry] || batchCountry) + '站';
+        const state = { running:'扫描中', finished:'扫描完成', failed:'扫描中断' }[batch.status] || batch.status;
+        side.textContent = `${name} ${state} · ${batch.finished_count || 0}/${batch.total}`;
+        result.textContent = `${side.textContent} · 健康 ${batch.healthy || 0} · 库存风险 ${batch.inventory_risk || 0} · 技术故障 ${batch.technical_failure || 0}${batch.error_message ? ' · ' + batch.error_message : ''}`;
+      }
+      updateScanControls(visibleScanProducts());
+    }
+    async function pollBatch() {
+      if (pollingBatch) return;
+      pollingBatch = true;
+      window.clearTimeout(batchTimer);
+      try {
+        const requestBatch = rememberedBatch;
+        const taskId = await json('/api/scan-runs') || requestBatch?.taskId;
+        if (taskId && !batchSubmitting && (batch?.task_id !== taskId || batch.status === 'running')) {
+          const next = await json('/api/scan-runs/' + encodeURIComponent(taskId) + '?include_items=false');
+          if (batchSubmitting || rememberedBatch !== requestBatch) return;
+          const finished = (!batch || batch.task_id !== taskId || batch.status === 'running') && next.status !== 'running';
+          batch = next;
+          batchCountry = rememberedBatch?.taskId === taskId ? rememberedBatch.country : 'all';
+          if (next.status === 'running' && rememberedBatch?.taskId !== taskId) rememberBatch(taskId, batchCountry);
+          showBatch();
+          if (finished) await refreshAfterAction();
+          else if (next.status === 'running') await render();
+        }
+      } catch (error) {
+        if (error.status === 404) {
+          rememberedBatch = null;
+          try { localStorage.removeItem('monitoring.batch'); } catch {}
+          batch = null;
+          showBatch();
+        }
+      } finally {
+        pollingBatch = false;
+        batchTimer = window.setTimeout(pollBatch, batch?.status === 'running' ? 2000 : 5000);
+      }
+    }
+    async function startBatch(ids, country, all) {
+      if (!ids.length || batchSubmitting || batch?.status === 'running') return;
+      if (all && !window.confirm(`扫描${marketNames[country] || country}站全部 ${ids.length} 件商品？`)) return;
+      batchSubmitting = true;
+      showBatch();
+      try {
+        const accepted = await json('/api/scan-runs', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({product_ids:ids}),
+        });
+        rememberBatch(accepted.task_id, country);
+        batch = accepted;
+        batchCountry = country;
+        scanSelected.clear();
+        scanSelection = false;
+        renderScan();
+      } catch (error) {
+        showToast(errorMessage(error), 'error');
+      } finally {
+        batchSubmitting = false;
+        showBatch();
+        pollBatch();
+      }
+    }
+    byId('scan-all').onclick = () => startBatch(stationProducts().map(p => p.id), byId('country-filter').value, true);
+    byId('scan-selected').onclick = () => startBatch([...scanSelected], byId('country-filter').value, false);
+    byId('batch-sidebar').onclick = () => switchView('scan');
+    render().catch(error => { showToast(errorMessage(error), 'error'); });
+    pollBatch();
   </script>
 </body>
 </html>

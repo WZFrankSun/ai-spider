@@ -1,0 +1,79 @@
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel, Field
+
+from .errors import ErrorCode
+
+T = TypeVar("T")
+
+
+class ApiResponse(BaseModel, Generic[T]):
+    success: Literal[True] = True
+    data: T
+
+
+class ApiError(BaseModel):
+    code: ErrorCode
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class ErrorResponse(BaseModel):
+    success: Literal[False] = False
+    error: ApiError
+
+
+def ok(data: T) -> ApiResponse[T]:
+    return ApiResponse(data=data)
+
+
+class ProductResponse(BaseModel):
+    id: str
+    country: str
+    platform: str
+    sku: str
+    asin: str
+    store_code: str
+    added_by: str
+    can_scan: bool
+    scan_unavailable_reason: str | None
+    target_postal_code: str
+    name: str
+    url: str
+    page_type: str
+    roi_profile: str
+    enabled: bool
+    status: str
+
+
+class AlertResponse(BaseModel):
+    id: str
+    type: str
+    status: str
+    product_id: str
+    failure_count: int
+    operator_note: str | None
+
+
+class ScanResponse(BaseModel):
+    scan_id: str
+    product_id: str
+    status: str
+    ocr_text: str
+    matched_phrase: str | None
+    ocr_confidence: float | None
+    error_code: str | None
+    error_message: str | None
+    full_screenshot_path: str | None
+    roi_screenshot_path: str | None
+    cookie_summary: list[dict[str, Any]]
+    screenshots: dict[str, str | None]
+    started_at: str
+    finished_at: str
+
+
+class ScanResultResponse(BaseModel):
+    product_id: str
+    status: str
+    scan: ScanResponse
+    alert: AlertResponse | None

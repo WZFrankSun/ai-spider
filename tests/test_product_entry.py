@@ -17,10 +17,10 @@ class ProductEntryTests(unittest.TestCase):
             }
             first = client.post("/api/products", json=payload)
             self.assertEqual(first.status_code, 201)
-            self.assertEqual(first.json()["asin"], "B07Q3DYMRD")
-            self.assertNotIn("postal_code", first.json())
-            self.assertEqual(first.json()["target_postal_code"], "00174")
-            self.assertIsNone(first.json()["scan_unavailable_reason"])
+            self.assertEqual(first.json()["data"]["asin"], "B07Q3DYMRD")
+            self.assertNotIn("postal_code", first.json()["data"])
+            self.assertEqual(first.json()["data"]["target_postal_code"], "00174")
+            self.assertIsNone(first.json()["data"]["scan_unavailable_reason"])
             for country, domain, postal, supported in (
                 ("DE", "de", "10115", True),
                 ("GB", "co.uk", "SW1A 1AA", True),
@@ -31,26 +31,32 @@ class ProductEntryTests(unittest.TestCase):
                     "url": f"https://www.amazon.{domain}/dp/B07Q3DYMRD",
                 })
                 self.assertEqual(response.status_code, 201)
-                row = response.json()
+                row = response.json()["data"]
                 self.assertEqual(row["target_postal_code"], postal)
                 self.assertEqual(row["can_scan"], supported)
                 self.assertEqual(bool(row["scan_unavailable_reason"]), not supported)
                 if not supported:
                     self.assertIn("ES", row["scan_unavailable_reason"])
-            self.assertEqual(client.post("/api/products", json=payload).status_code, 409)
+            duplicate = client.post("/api/products", json=payload)
+            self.assertEqual(duplicate.status_code, 409)
+            self.assertEqual(duplicate.json()["error"], {
+                "code": "PRODUCT_DUPLICATED",
+                "message": "该店铺与站点已存在此 SKU",
+                "details": {"product_id": first.json()["data"]["id"]},
+            })
             second = client.post("/api/products", json={**payload, "store_code": "H4-A1"})
             self.assertEqual(second.status_code, 201)
-            self.assertNotEqual(first.json()["id"], second.json()["id"])
+            self.assertNotEqual(first.json()["data"]["id"], second.json()["data"]["id"])
             no_country = client.post("/api/products", json={key: value for key, value in payload.items() if key != "country"})
             self.assertEqual(no_country.status_code, 422)
-            self.assertIn("请选择站点信息，站点决定配送邮编", no_country.json()["detail"][0]["msg"])
+            self.assertIn("请选择站点信息，站点决定配送邮编", no_country.json()["error"]["details"]["fields"][0]["msg"])
             wrong_site = client.post("/api/products", json={**payload, "country": "FR"})
             self.assertEqual(wrong_site.status_code, 422)
             disabled = client.post("/api/products", json={
                 **payload, "platform": "temu", "url": "https://www.temu.com/goods.html?goods_id=123"
             })
             self.assertEqual(disabled.status_code, 201)
-            self.assertFalse(disabled.json()["can_scan"])
-            result = client.post(f'/api/products/{disabled.json()["id"]}/scan')
+            self.assertFalse(disabled.json()["data"]["can_scan"])
+            result = client.post(f'/api/products/{disabled.json()["data"]["id"]}/scan')
             self.assertEqual(result.status_code, 409)
-            self.assertEqual(client.get("/api/scans").json(), [])
+            self.assertEqual(client.get("/api/scans").json()["data"], [])

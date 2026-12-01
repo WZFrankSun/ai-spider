@@ -20,11 +20,11 @@ class AlertArchiveApiTests(unittest.TestCase):
                 with patch("app.monitoring.adapters.memory_repositories.datetime") as clock:
                     clock.now.return_value = archive_time
                     client.portal.call(container.alerts.save, alert)
-                self.assertEqual(client.post("/api/alerts/archive").json()["archived_count"], 1)
+                self.assertEqual(client.post("/api/alerts/archive").json()["data"]["archived_count"], 1)
 
             response = client.get("/api/alerts/archived?limit=1")
             self.assertEqual(response.status_code, 200)
-            row, = response.json()
+            row, = response.json()["data"]
             self.assertEqual(set(row), {
                 "id", "alert_id", "type", "status", "product_id", "failure_count",
                 "operator_note", "created_at", "updated_at", "archived_at", "archive_reason",
@@ -52,10 +52,10 @@ class AlertArchiveApiTests(unittest.TestCase):
             response = client.post("/api/alerts/archive")
 
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json(), {
+            self.assertEqual(response.json()["data"], {
                 "archived_count": 1, "archived_ids": ["old-resolved"], "skipped_count": 0,
             })
-            self.assertEqual({row["id"] for row in client.get("/api/alerts").json()},
+            self.assertEqual({row["id"] for row in client.get("/api/alerts").json()["data"]},
                              {"recent-dismissed", "old-active"})
             snapshot, = client.portal.call(container.alerts.list_archived)
             self.assertEqual(snapshot.metadata, {"source": "fixture"})

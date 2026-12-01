@@ -11,7 +11,7 @@ from app.monitoring.runtime_config import MonitoringRuntimeConfig
 class MonitoringStatusApiTests(unittest.TestCase):
     def test_demo_status_is_ready_without_tesseract(self):
         client = TestClient(create_monitoring_app(MonitoringContainer.demo()))
-        payload = client.get("/api/monitoring/status").json()
+        payload = client.get("/api/monitoring/status").json()["data"]
         self.assertEqual(payload["mode"], "demo")
         self.assertTrue(payload["preflight"]["ready"])
 
@@ -28,7 +28,7 @@ class MonitoringStatusApiTests(unittest.TestCase):
             container = MonitoringContainer.demo()
             container.mode = "real"
             client = TestClient(create_monitoring_app(container, monitoring_config=config))
-            payload = client.get("/api/monitoring/status").json()
+            payload = client.get("/api/monitoring/status").json()["data"]
 
         self.assertFalse(payload["preflight"]["ready"])
         self.assertTrue(any("Tesseract" in item for item in payload["preflight"]["missing"]))

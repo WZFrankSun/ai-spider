@@ -29,6 +29,8 @@ from app.monitoring.domain.models import (
 )
 from app.monitoring.runtime_config import MonitoringRuntimeConfig, load_monitoring_config, monitoring_status
 
+from .errors import ErrorCode, api_error, register_exception_handlers
+from .responses import AlertResponse, ApiResponse, ErrorResponse, ProductResponse, ScanResponse, ScanResultResponse, ok
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, amazon_asin
 from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository
 from app.monitoring.domain.policies import supports_live_scan
@@ -94,7 +96,9 @@ def create_monitoring_app(
     lifespan: Callable | None = None,
     monitoring_config: MonitoringRuntimeConfig | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan,
+                  responses={code: {"model": ErrorResponse} for code in (400, 401, 404, 409, 422, 500)})
+    register_exception_handlers(app)
     state = container or MonitoringContainer.demo()
     state.demo_auto_recover = state.demo_auto_recover or demo_auto_recover
     runtime_config = monitoring_config or MonitoringRuntimeConfig(mode=state.mode)
@@ -110,8 +114,8 @@ def create_monitoring_app(
             flags=re.DOTALL,
         )
 
-    @app.get("/api/health")
-    def health() -> dict[str, Any]:
+    @app.get("/api/health", response_model=ApiResponse[Any])
+    def health() -> ApiResponse:
         payload = {
             "status": "ok",
             "mode": state.mode,
@@ -121,32 +125,32 @@ def create_monitoring_app(
                 scheduler_enabled=state.scheduler_enabled,
                 scheduler_running=state.scheduler_running,
             )
-        return payload
+        return ok(payload)
 
-    @app.get("/api/monitoring/status")
-    def monitoring_runtime_status() -> dict:
-        return monitoring_status(runtime_config, scheduler_running=state.scheduler_running)
+    @app.get("/api/monitoring/status", response_model=ApiResponse[Any])
+    def monitoring_runtime_status() -> ApiResponse:
+        return ok(monitoring_status(runtime_config, scheduler_running=state.scheduler_running))
 
-    @app.get("/api/products")
-    async def products() -> list[dict]:
+    @app.get("/api/products", response_model=ApiResponse[list[ProductResponse]])
+    async def products() -> ApiResponse:
         products = []
         for product in await state.products.list_enabled():
             payload = _product_json(product, demo=state.mode == "demo")
             if payload["status"] == "scanning" and not state.scan_product.coordinator.is_active(product.id):
                 payload["status"] = "technical_failure"
             products.append(payload)
-        return products
+        return ok(products)
 
-    @app.get("/api/products/manage")
-    async def manage_products() -> list[dict]:
+    @app.get("/api/products/manage", response_model=ApiResponse[list[ProductResponse]])
+    async def manage_products() -> ApiResponse:
         if state.mode != "real":
-            raise HTTPException(404, "商品管理仅在真实模式可用")
-        return [_product_json(product) for product in await state.products.list_all()]
+            raise api_error(404, ErrorCode.PRODUCT_MODE_UNAVAILABLE, "商品管理仅在真实模式可用")
+        return ok([_product_json(product) for product in await state.products.list_all()])
 
-    @app.post("/api/products/batch-delete")
-    async def delete_products(request: ProductBatchDeleteRequest) -> dict:
+    @app.post("/api/products/batch-delete", response_model=ApiResponse[Any])
+    async def delete_products(request: ProductBatchDeleteRequest) -> ApiResponse:
         if state.mode != "real":
-            raise HTTPException(404, "商品管理仅在真实模式可用")
+            raise api_error(404, ErrorCode.PRODUCT_MODE_UNAVAILABLE, "商品管理仅在真实模式可用")
         coordinator = state.scan_product.coordinator
         locked = []
         try:
@@ -155,18 +159,18 @@ def create_monitoring_app(
                 locked.append(product_id)
             await state.products.delete_many(request.product_ids)
         except ScanInProgressError as exc:
-            raise HTTPException(409, "选中的商品正在扫描或复查，请等待结束后重试") from exc
+            raise api_error(409, ErrorCode.SCAN_IN_PROGRESS, "选中的商品正在扫描或复查，请等待结束后重试") from exc
         except KeyError as exc:
-            raise HTTPException(409, "选中的商品已不存在，请刷新列表后重试") from exc
+            raise api_error(409, ErrorCode.PRODUCT_NOT_FOUND, "选中的商品已不存在，请刷新列表后重试") from exc
         finally:
             for product_id in locked:
                 coordinator.release(product_id)
-        return {"deleted_count": len(request.product_ids)}
+        return ok({"deleted_count": len(request.product_ids)})
 
-    @app.post("/api/products", status_code=201)
-    async def create_product(request: ProductEntryRequest) -> dict:
+    @app.post("/api/products", status_code=201, response_model=ApiResponse[ProductResponse])
+    async def create_product(request: ProductEntryRequest) -> ApiResponse:
         if state.mode != "real":
-            raise HTTPException(404, "商品录入仅在真实模式可用")
+            raise api_error(404, ErrorCode.PRODUCT_MODE_UNAVAILABLE, "商品录入仅在真实模式可用")
         product = Product(
             id=uuid4().hex,
             page_type="product_detail",
@@ -184,20 +188,18 @@ def create_monitoring_app(
                 row for row in await state.products.list_enabled()
                 if (row.country, row.platform, row.store_code, row.sku.casefold()) == identity
             ), None)
-            raise HTTPException(409, {
-                "message": str(exc),
-                "product_id": existing.id if existing else None,
-            }) from exc
-        return _product_json(product)
+            raise api_error(409, ErrorCode.PRODUCT_DUPLICATED, str(exc),
+                            product_id=existing.id if existing else None) from exc
+        return ok(_product_json(product))
 
     async def ensure_scan_supported(product_id: str) -> None:
         if state.mode == "real":
             product = await state.products.get(product_id)
             if product is not None and not supports_live_scan(product):
-                raise HTTPException(409, "此平台或站点暂未支持扫描")
+                raise api_error(409, ErrorCode.PRODUCT_UNSUPPORTED_PLATFORM, "此平台或站点暂未支持扫描")
 
-    @app.get("/api/scans")
-    async def scans() -> list[dict]:
+    @app.get("/api/scans", response_model=ApiResponse[list[ScanResponse]])
+    async def scans() -> ApiResponse:
         rows = [_scan_json(scan) for scan in await state.scans.list_all()]
         if state.artifact_cleanup is not None:
             root = runtime_config.artifact_root.resolve()
@@ -213,29 +215,29 @@ def create_monitoring_app(
                         row["screenshots"][f"{kind}_url"] = None
                     elif record is not None:
                         row["screenshots"][f"{kind}_artifact_id"] = record.artifact_id
-        return rows
+        return ok(rows)
 
-    @app.post("/api/artifacts/cleanup")
-    async def cleanup_artifacts() -> dict:
+    @app.post("/api/artifacts/cleanup", response_model=ApiResponse[Any])
+    async def cleanup_artifacts() -> ApiResponse:
         if state.artifact_cleanup is None:
             raise HTTPException(status_code=404, detail="artifact cleanup unavailable")
         result = await state.artifact_cleanup.execute()
-        return {
+        return ok({
             "deleted_count": result.deleted_count,
             "deleted_ids": result.deleted_ids,
             "scanned_count": result.scanned_count,
-        }
+        })
 
-    @app.delete("/api/artifacts/{artifact_id:path}")
-    async def delete_artifact(artifact_id: str) -> dict:
+    @app.delete("/api/artifacts/{artifact_id:path}", response_model=ApiResponse[Any])
+    async def delete_artifact(artifact_id: str) -> ApiResponse:
         try:
             if state.artifact_cleanup is not None and await state.artifact_cleanup.delete_one(artifact_id):
-                return {"artifact_id": artifact_id, "deleted": True}
+                return ok({"artifact_id": artifact_id, "deleted": True})
         except ValueError as error:
-            raise HTTPException(status_code=404, detail="证据图片不可删除") from error
+            raise api_error(404, ErrorCode.ARTIFACT_NOT_FOUND, "证据图片不可删除") from error
         except OSError as error:
-            raise HTTPException(status_code=500, detail="证据文件删除失败") from error
-        raise HTTPException(status_code=404, detail="证据图片不存在或已删除")
+            raise api_error(500, ErrorCode.ARTIFACT_DELETE_FAILED, "证据文件删除失败") from error
+        raise api_error(404, ErrorCode.ARTIFACT_NOT_FOUND, "证据图片不存在或已删除")
 
     @app.get("/api/scans/{scan_id}/screenshots/{kind}")
     async def scan_screenshot(scan_id: str, kind: str):
@@ -243,7 +245,7 @@ def create_monitoring_app(
             raise HTTPException(status_code=404, detail="unknown screenshot kind")
         scan = next((item for item in await state.scans.list_all() if item.id == scan_id), None)
         if scan is None:
-            raise HTTPException(status_code=404, detail="unknown scan")
+            raise api_error(404, ErrorCode.SCAN_NOT_FOUND, "扫描记录不存在")
         raw_path = scan.observation.full_screenshot_path if kind == "full" else scan.observation.roi_screenshot_path
         if not raw_path:
             raise HTTPException(status_code=404, detail="screenshot unavailable")
@@ -257,13 +259,13 @@ def create_monitoring_app(
             raise HTTPException(status_code=404, detail="screenshot unavailable")
         return FileResponse(candidate, media_type="image/png")
 
-    @app.get("/api/alerts")
-    async def alerts() -> list[dict]:
-        return [_alert_json(alert) for alert in await state.alerts.list_all()]
+    @app.get("/api/alerts", response_model=ApiResponse[list[AlertResponse]])
+    async def alerts() -> ApiResponse:
+        return ok([_alert_json(alert) for alert in await state.alerts.list_all()])
 
-    @app.get("/api/alerts/archived")
-    async def archived_alerts(limit: int = Query(default=100, ge=1, le=500)) -> list[dict]:
-        return [{
+    @app.get("/api/alerts/archived", response_model=ApiResponse[Any])
+    async def archived_alerts(limit: int = Query(default=100, ge=1, le=500)) -> ApiResponse:
+        return ok([{
             "id": row.id,
             "alert_id": row.alert_id,
             "type": row.type.value,
@@ -275,49 +277,49 @@ def create_monitoring_app(
             "updated_at": row.updated_at,
             "archived_at": row.archived_at,
             "archive_reason": row.archive_reason,
-        } for row in await state.alerts.list_archived(limit=limit)]
+        } for row in await state.alerts.list_archived(limit=limit)])
 
-    @app.post("/api/alerts/archive")
-    async def archive_alerts() -> dict:
+    @app.post("/api/alerts/archive", response_model=ApiResponse[Any])
+    async def archive_alerts() -> ApiResponse:
         result = await ArchiveAlerts(
             state.alerts, retention_hours=runtime_config.alert_retention_hours
         ).execute()
-        return {
+        return ok({
             "archived_count": result.archived_count,
             "archived_ids": result.archived_ids,
             "skipped_count": result.skipped_count,
-        }
+        })
 
-    @app.post("/api/products/{product_id}/scan")
-    async def scan(product_id: str) -> dict:
+    @app.post("/api/products/{product_id}/scan", response_model=ApiResponse[ScanResultResponse])
+    async def scan(product_id: str) -> ApiResponse:
         await ensure_scan_supported(product_id)
         try:
             result = await state.scan_product.execute(product_id)
         except KeyError as error:
-            raise HTTPException(status_code=404, detail=str(error).strip("'")) from error
+            raise api_error(404, ErrorCode.PRODUCT_NOT_FOUND, str(error).strip("'")) from error
         except ScanInProgressError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
+            raise api_error(409, ErrorCode.SCAN_IN_PROGRESS, str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
-        return {
+        return ok({
             "product_id": result.product.id,
             "status": result.product.status.value,
             "scan": _scan_json(result.scan),
             "alert": _alert_json(result.alert) if result.alert else None,
-        }
+        })
 
-    @app.post("/api/products/{product_id}/demo-result")
-    async def set_demo_result(product_id: str, request: DemoResultRequest) -> dict:
+    @app.post("/api/products/{product_id}/demo-result", response_model=ApiResponse[Any])
+    async def set_demo_result(product_id: str, request: DemoResultRequest) -> ApiResponse:
         if state.mode != "demo" or not hasattr(state.scanner, "set_next_result"):
             raise HTTPException(status_code=404, detail="demo result is unavailable in real mode")
         product = await state.products.get(product_id)
         if product is None:
             raise HTTPException(status_code=404, detail=f"unknown product: {product_id}")
         state.scanner.set_next_result(product_id, ProductScanStatus(request.result))
-        return {"product_id": product_id, "next_result": request.result}
+        return ok({"product_id": product_id, "next_result": request.result})
 
-    @app.post("/api/alerts/{alert_id}/verify")
-    async def verify(alert_id: str) -> dict:
+    @app.post("/api/alerts/{alert_id}/verify", response_model=ApiResponse[AlertResponse])
+    async def verify(alert_id: str) -> ApiResponse:
         alert = await state.alerts.get(alert_id)
         if alert is not None:
             await ensure_scan_supported(alert.product_id)
@@ -328,13 +330,13 @@ def create_monitoring_app(
         try:
             alert = await state.verify_alert.execute(alert_id)
         except KeyError as error:
-            raise HTTPException(status_code=404, detail=str(error).strip("'")) from error
+            raise api_error(404, ErrorCode.ALERT_NOT_FOUND, str(error).strip("'")) from error
         except ScanInProgressError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        return _alert_json(alert)
+            raise api_error(409, ErrorCode.SCAN_IN_PROGRESS, str(error)) from error
+        return ok(_alert_json(alert))
 
-    @app.post("/api/alerts/{alert_id}/dismiss")
-    async def dismiss(alert_id: str, request: dict) -> dict:
+    @app.post("/api/alerts/{alert_id}/dismiss", response_model=ApiResponse[AlertResponse])
+    async def dismiss(alert_id: str, request: dict) -> ApiResponse:
         try:
             alert = await state.dismiss_alert.execute(alert_id, DismissRequest(
                 operator=str(request.get("operator") or "local-operator"),
@@ -342,10 +344,10 @@ def create_monitoring_app(
                 note=str(request.get("note") or ""),
             ))
         except KeyError as error:
-            raise HTTPException(status_code=404, detail=str(error).strip("'")) from error
+            raise api_error(404, ErrorCode.ALERT_NOT_FOUND, str(error).strip("'")) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
-        return _alert_json(alert)
+        return ok(_alert_json(alert))
 
     return app
 

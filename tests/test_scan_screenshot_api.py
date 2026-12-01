@@ -25,7 +25,7 @@ class ScreenshotApiTests(unittest.TestCase):
             asyncio.run(scans.add(scan))
             container=MonitoringContainer.from_dependencies(products, object(), scans=scans, alerts=alerts, mode="real")
             client=TestClient(create_monitoring_app(container))
-            payload=client.get("/api/scans").json()[0]
+            payload=client.get("/api/scans").json()["data"][0]
             self.assertEqual(payload["screenshots"]["full_url"], "/api/scans/scan-001/screenshots/full")
             self.assertEqual(client.get(payload["screenshots"]["full_url"]).headers["content-type"], "image/png")
 

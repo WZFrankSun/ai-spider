@@ -23,7 +23,7 @@ class ProductManagementTests(unittest.TestCase):
                 "url": "https://www.amazon.de/dp/B07Q3DYMRD",
             }
             first, second = [
-                client.post("/api/products", json={**payload, "sku": sku}).json()["id"]
+                client.post("/api/products", json={**payload, "sku": sku}).json()["data"]["id"]
                 for sku in ("MANAGE-1", "MANAGE-2")
             ]
             url = "/api/products/batch-delete"
@@ -36,11 +36,11 @@ class ProductManagementTests(unittest.TestCase):
             finally:
                 container.scan_product.coordinator.release(first)
             self.assertEqual(client.post(url, json={"product_ids": [first, "missing"]}).status_code, 409)
-            before = {item["id"] for item in client.get("/api/products/manage").json()}
+            before = {item["id"] for item in client.get("/api/products/manage").json()["data"]}
             self.assertIn(first, before)
-            self.assertEqual(client.post(url, json={"product_ids": [first]}).json(), {"deleted_count": 1})
-            self.assertEqual({item["id"] for item in client.get("/api/products/manage").json()}, before - {first})
-            self.assertIn(second, {item["id"] for item in client.get("/api/products").json()})
+            self.assertEqual(client.post(url, json={"product_ids": [first]}).json()["data"], {"deleted_count": 1})
+            self.assertEqual({item["id"] for item in client.get("/api/products/manage").json()["data"]}, before - {first})
+            self.assertIn(second, {item["id"] for item in client.get("/api/products").json()["data"]})
 
     def test_browser_filters_confirms_and_deletes_from_database(self):
         engine = create_sqlalchemy_engine("sqlite+aiosqlite:///:memory:")
@@ -72,7 +72,7 @@ class ProductManagementTests(unittest.TestCase):
             for entry in entries:
                 response = client.post("/api/products", json={**common, **entry})
                 self.assertEqual(response.status_code, 201)
-                ids[entry["sku"]] = response.json()["id"]
+                ids[entry["sku"]] = response.json()["data"]["id"]
             status_product = client.portal.call(products.get, ids["MATCH-STATUS"])
             status_product.status = ProductScanStatus.HEALTHY
             client.portal.call(products.save, status_product)
@@ -87,7 +87,7 @@ class ProductManagementTests(unittest.TestCase):
                 if path == delete_path:
                     delete_calls.append(request.post_data_json)
                     if len(delete_calls) == 1:
-                        route.fulfill(status=409, json={"detail": "测试删除冲突"})
+                        route.fulfill(status=409, json={"success": False, "error": {"code": "CONFLICT", "message": "测试删除冲突"}})
                         return
                 response = client.request(request.method, path, json=request.post_data_json)
                 route.fulfill(status=response.status_code, content_type=response.headers["content-type"],
@@ -128,20 +128,20 @@ class ProductManagementTests(unittest.TestCase):
                     delete.click()
                     self.assertEqual(prompts, ["确定删除选中的 2 件商品吗？"])
                     self.assertEqual(delete_calls, [])
-                    self.assertEqual(len(client.get("/api/products/manage").json()), 7)
+                    self.assertEqual(len(client.get("/api/products/manage").json()["data"]), 7)
 
                     page.once("dialog", lambda dialog: dialog.accept())
                     delete.click()
                     expect(page.get_by_role("alert")).to_have_text("删除失败：测试删除冲突×")
                     expect(rows).to_have_count(2)
-                    self.assertEqual(len(client.get("/api/products/manage").json()), 7)
+                    self.assertEqual(len(client.get("/api/products/manage").json()["data"]), 7)
 
                     page.once("dialog", lambda dialog: dialog.accept())
                     delete.click()
                     expect(page.get_by_text("已删除 2 件商品")).to_be_visible()
                     expect(rows).to_have_count(0)
                     self.assertEqual(
-                        {item["sku"] for item in client.get("/api/products/manage").json()},
+                        {item["sku"] for item in client.get("/api/products/manage").json()["data"]},
                         set(ids) - {"MATCH-ONE", "MATCH-TWO"},
                     )
                     self.assertEqual(page_errors, [])

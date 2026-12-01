@@ -61,13 +61,13 @@ class RealScanApiTests(unittest.TestCase):
         response = self.client.get("/api/health")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["mode"], "real")
+        self.assertEqual(response.json()["data"]["mode"], "real")
 
     def test_real_scan_returns_ocr_and_evidence_references(self):
         response = self.client.post("/api/products/DE-001/scan")
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.json()["data"]
         self.assertEqual(payload["status"], "healthy")
         self.assertEqual(payload["scan"]["matched_phrase"], "Add to cart")
         self.assertEqual(

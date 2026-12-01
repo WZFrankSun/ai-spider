@@ -74,5 +74,5 @@ class ArtifactCleanupApiTests(unittest.TestCase):
                 client.portal.call(repository.add_many, [artifact("indexed.png", "technical_failure", old)])
                 result = client.post("/api/artifacts/cleanup")
             self.assertEqual(result.status_code, 200)
-            self.assertEqual(result.json(), {"deleted_count": 1, "deleted_ids": ["indexed.png"], "scanned_count": 1})
+            self.assertEqual(result.json()["data"], {"deleted_count": 1, "deleted_ids": ["indexed.png"], "scanned_count": 1})
             self.assertTrue((Path(directory) / "unindexed.png").exists())

@@ -41,7 +41,7 @@ class MonitoringPageTests(unittest.TestCase):
 
         with TestClient(create_monitoring_app(container, lifespan=lifespan)) as client:
             client.portal.call(seed_old_alert)
-            self.assertEqual(client.post("/api/alerts/archive").json()["archived_count"], 1)
+            self.assertEqual(client.post("/api/alerts/archive").json()["data"]["archived_count"], 1)
             alert.failure_count = 4
             client.portal.call(seed_old_alert)
 

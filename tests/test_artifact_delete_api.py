@@ -59,7 +59,7 @@ class ArtifactDeleteApiTests(unittest.TestCase):
                 self.assertEqual(client.delete("/api/artifacts/..%2Foutside.png").status_code, 404)
                 self.assertEqual(outside.read_bytes(), b"protected")
                 self.assertEqual(client.get("/api/scans/fixture-scan/screenshots/full").status_code, 200)
-                self.assertEqual(client.get("/api/scans").json()[0]["screenshots"]["full_artifact_id"], relative)
+                self.assertEqual(client.get("/api/scans").json()["data"][0]["screenshots"]["full_artifact_id"], relative)
 
                 def serve(route):
                     req = route.request
@@ -95,4 +95,4 @@ class ArtifactDeleteApiTests(unittest.TestCase):
                 self.assertIsNotNone(stored.deleted_at)
                 self.assertEqual(client.delete("/api/artifacts/DE%2Fscan_full.png").status_code, 404)
                 self.assertEqual(client.get("/api/scans/fixture-scan/screenshots/full").status_code, 404)
-                self.assertEqual(len(client.get("/api/scans").json()), 1)
+                self.assertEqual(len(client.get("/api/scans").json()["data"]), 1)

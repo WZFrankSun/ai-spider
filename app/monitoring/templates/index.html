@@ -189,13 +189,14 @@
       try {
         const response = await fetch(url, { ...options, signal: controller.signal });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          const error = new Error((Array.isArray(payload.detail) ? payload.detail.map(item => item.msg).join("；") : (payload.detail?.message || payload.detail)) || response.statusText || '请求失败');
+        if (!response.ok || !payload.success) {
+          const error = new Error(payload.error?.message || '请求失败');
+          error.code = payload.error?.code;
           error.status = response.status;
-          error.productId = payload.detail?.product_id;
+          error.productId = payload.error?.details?.product_id;
           throw error;
         }
-        return payload;
+        return payload.data;
       } finally {
         window.clearTimeout(timeout);
       }

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "ai-spider": {
+      "type": "streamableHttp",
+      "url": "http://127.0.0.1:8011/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_YOUR_OWN_TRIAL_TOKEN"
+      }
+    }
+  }
+}

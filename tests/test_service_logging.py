@@ -69,6 +69,7 @@ class ServiceLoggingTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "app.py"],
                 env=dict(os.environ, MONITORING_MODE="real", MONITORING_DATABASE_URL="",
+                         MONITORING_WORKBUDDY_ENABLED="false",
                          MONITORING_LOG_DIR=directory, MONITORING_LOG_LEVEL="INFO"),
                 capture_output=True, text=True, timeout=15,
             )

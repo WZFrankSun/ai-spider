@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
@@ -11,8 +12,8 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any, Callable, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from app.monitoring.adapters.demo_scanner import DemoScanner
 from app.monitoring.adapters.memory_repositories import (
@@ -44,6 +45,8 @@ from .responses import (
 )
 from .schemas import DemoResultRequest, ProductBatchDeleteRequest, ProductEntryRequest, ScanBatchRequest, amazon_asin
 from .security import WriteAuth
+from .workbuddy_auth import PREFIX, PilotAccess
+from .workbuddy_routes import build_pilot_router
 from app.monitoring.application.ports import AlertRepository, DuplicateProductError, ProductRepository, ScanRepository
 from app.monitoring.domain.policies import supports_live_scan
 from app.monitoring.config.markets import ENTRY_COUNTRIES, resolve_target_postal_code
@@ -86,10 +89,11 @@ class MonitoringContainer:
         alerts: AlertRepository | None = None,
         mode: str = "real",
         demo_auto_recover: bool = False,
+        max_concurrency: int = 3,
     ) -> "MonitoringContainer":
         scans = scans or MemoryScanRepository()
         alerts = alerts or MemoryAlertRepository()
-        coordinator = ScanCoordinator()
+        coordinator = ScanCoordinator(max_concurrency)
         return cls(
             products=products,
             scans=scans,
@@ -131,8 +135,17 @@ def create_monitoring_app(
             await batches.stop()
 
     auth = WriteAuth(runtime_config.api_key, runtime_config.allowed_origins)
+    pilot = (PilotAccess(runtime_config.workbuddy_operators, runtime_config.workbuddy_allowed_ips)
+             if runtime_config.workbuddy_enabled else None)
+    product_mutations = asyncio.Lock()
+
+    async def require_write_auth(request: Request):
+        # 试用端点通过自己的每用户认证；其他写接口仍使用原有浏览器认证。
+        if pilot is None or not request.url.path.startswith(PREFIX + "/"):
+            await auth.require(request, request.headers.get("X-API-Key"))
+
     app = FastAPI(title="Cart Monitor MVP", version="0.2.0", lifespan=lifespan or local_lifespan,
-                  dependencies=[Depends(auth.require)],
+                  dependencies=[Depends(require_write_auth)],
                   responses={code: {"model": ErrorResponse} for code in (400, 401, 404, 409, 422, 500)})
     register_exception_handlers(app)
     app.post("/api/session", response_model=ApiResponse[dict])(auth.issue_session)
@@ -279,6 +292,10 @@ def create_monitoring_app(
 
     @app.post("/api/products/batch-delete", response_model=ApiResponse[Any])
     async def delete_products(request: ProductBatchDeleteRequest) -> ApiResponse:
+        async with product_mutations:
+            return await delete_product_records(request)
+
+    async def delete_product_records(request: ProductBatchDeleteRequest) -> ApiResponse:
         if state.mode != "real":
             raise api_error(404, ErrorCode.PRODUCT_MODE_UNAVAILABLE, "商品管理仅在真实模式可用")
         coordinator = state.scan_product.coordinator
@@ -299,6 +316,10 @@ def create_monitoring_app(
 
     @app.post("/api/products", status_code=201, response_model=ApiResponse[ProductResponse])
     async def create_product(request: ProductEntryRequest) -> ApiResponse:
+        async with product_mutations:
+            return await create_product_record(request)
+
+    async def create_product_record(request: ProductEntryRequest) -> ApiResponse:
         if state.mode != "real":
             raise api_error(404, ErrorCode.PRODUCT_MODE_UNAVAILABLE, "商品录入仅在真实模式可用")
         product = Product(
@@ -459,6 +480,16 @@ def create_monitoring_app(
             raise HTTPException(status_code=409, detail=str(error)) from error
         return ok(_alert_json(alert))
 
+    if pilot is not None:
+        @app.middleware("http")
+        async def restrict_pilot_devices(request: Request, call_next):
+            host = request.client.host if request.client else ""
+            if not pilot.permits(host, request.url.path):
+                body = ErrorResponse(error={"code": ErrorCode.UNAUTHORIZED, "message": "该设备或路径未开放试用"})
+                return JSONResponse(body.model_dump(mode="json"), status_code=403)
+            return await call_next(request)
+
+        app.include_router(build_pilot_router(state, pilot, scan_screenshot, create_product, product_mutations))
     return app
 
 

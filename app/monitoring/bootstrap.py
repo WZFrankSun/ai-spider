@@ -45,10 +45,12 @@ from app.monitoring.runtime_config import (
     MonitoringRuntimeConfig,
     load_monitoring_config,
     validate_real_prerequisites,
+    validate_workbuddy_isolation,
 )
 
 
 def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringContainer:
+    validate_workbuddy_isolation(config)
     if config.mode == "demo":
         return MonitoringContainer.demo()
 
@@ -116,6 +118,7 @@ def build_monitoring_container(config: MonitoringRuntimeConfig) -> MonitoringCon
         alerts=alerts,
         scanner=scanner,
         mode="real",
+        max_concurrency=config.max_concurrency,
     )
     container.catalog_products = catalog_products
     container.scan_batches = ScanBatches(batches, HourlyScanRunner(

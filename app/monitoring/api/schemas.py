@@ -38,7 +38,7 @@ def amazon_asin(url: str) -> str:
     return result[1].upper() if result else ""
 
 
-class ProductEntryRequest(BaseModel):
+class ProductEntryFields(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     platform: str = Field(min_length=1, max_length=80)
@@ -48,7 +48,6 @@ class ProductEntryRequest(BaseModel):
     sku: str = Field(min_length=1, max_length=160)
     name: str = Field(min_length=1, max_length=255)
     url: str = Field(min_length=1, max_length=4096)
-    added_by: Literal["Frank", "Lvy", "Nova", "Drake"]
 
     @model_validator(mode="after")
     def validate_market(self):
@@ -75,3 +74,7 @@ class ProductEntryRequest(BaseModel):
                 raise ValueError("ASIN 与 Amazon 商品链接不一致")
             self.asin = asin
         return self
+
+
+class ProductEntryRequest(ProductEntryFields):
+    added_by: Literal["Frank", "Lvy", "Nova", "Drake"]

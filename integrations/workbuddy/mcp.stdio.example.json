@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ai-spider": {
+      "command": "C:/path/to/ai-spider/.venv/Scripts/python.exe",
+      "args": ["-m", "app.workbuddy_mcp.server"],
+      "env": {
+        "AI_SPIDER_API_URL": "http://127.0.0.1:8010",
+        "AI_SPIDER_TOKEN": "REPLACE_WITH_YOUR_OWN_TRIAL_TOKEN"
+      }
+    }
+  }
+}

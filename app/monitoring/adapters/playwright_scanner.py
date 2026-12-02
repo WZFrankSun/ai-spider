@@ -54,6 +54,10 @@ ObservationFactory = Callable[
 ]
 
 
+class ContinueShoppingPending(RuntimeError):
+    pass
+
+
 class PlaywrightScanner:
     """执行页面访问阶段，并把浏览器故障转换为领域观察结果。
 
@@ -132,7 +136,7 @@ class PlaywrightScanner:
             1. 查站点默认邮编（亚马逊才需要），缺站点直接终止
             2. 开浏览器、设视口和语言
             3. 导航到商品页
-            4. 点「继续购物」→ 重开原链接 → 拒绝 Cookie
+            4. 如有「继续购物」中转页，先离开中转页再重开原链接，再检查 Cookie
             5. 等详情页就绪（商品标题出现）
             6. 配送地设置（填邮编并回读验证）
             7. 截图 + 裁 ROI + OCR
@@ -216,14 +220,14 @@ class PlaywrightScanner:
             try:
                 location = getattr(profile, "location", {})
                 continue_selectors = location.get("continue_selectors", [])
-                await self._click_continue_shopping(page, continue_selectors)
-
-                # 跳转的落点可能是首页或中间页，统一重开原链接再处理商品页弹窗。
-                stage = "reopen original product"
-                await self._reopen_product(page, product.url)
+                reject_selector = getattr(profile, "cookies", {}).get("reject")
+                if continue_selectors:
+                    await self._handle_continue_shopping(
+                        page, product.url, continue_selectors, reject_selector, cookie_diagnostics,
+                        title_selector=getattr(profile, "selectors", {}).get("product_title"),
+                    )
 
                 stage = "reject optional cookies"
-                reject_selector = getattr(profile, "cookies", {}).get("reject")
                 if reject_selector:
                     cookie_diagnostics.append(
                         await self._reject_optional_cookies(page, reject_selector, "首次访问")
@@ -231,7 +235,8 @@ class PlaywrightScanner:
             except Exception as exc:
                 evidence = await self._capture_ready_failure(page, saved_evidence, started_at)
                 return self._failure(
-                    ScanErrorCode.READY_SELECTOR_FAILED,
+                    ScanErrorCode.READY_SELECTOR_MISSING if isinstance(exc, ContinueShoppingPending)
+                    else ScanErrorCode.READY_SELECTOR_FAILED,
                     f"{stage} failed: {exc}",
                     started_at,
                     full_screenshot_path=evidence,
@@ -466,25 +471,41 @@ class PlaywrightScanner:
                     raise RoiError("validated add-to-cart button could not be captured") from exc
         return await self.roi_cropper.crop(screenshot, profile, page=page)
 
-    async def _click_continue_shopping(self, page, selectors: list[str]) -> None:
-        """点击「继续购物」拦截页的按钮。
-
-        亚马逊有时会把商品链接重定向到「Continue shopping」中转页，必须点掉它
-        才能拿到真实商品页。
-
-        判定方式是从配置里的一组多语言选择器里挨个找，**取第一个存在且可见的**
-        就点击并返回。注意这里不做等待：按钮是服务端渲染在 HTML 里的，DOM
-        结构一解析完就存在，瞬时查询足够；真正需要等的是 JS 动态插入的弹窗。
-
-        每个站点有各自的文案（德语 Weiter shoppen、意语 Continua lo shopping、
-        西语 Seguir comprando 等），全部堆在同一个列表里靠顺序试，所以列表
-        越长匹配越慢，新站点漏配文案会导致停在中间页。
-        """
-        for selector in selectors:
-            button = page.locator(selector).first
-            if await button.count() and await button.is_visible():
-                await button.click(timeout=min(self.timeout_ms, 5_000))
+    async def _handle_continue_shopping(
+        self, page, url, selectors, reject_selector, cookie_diagnostics, *, title_selector=None,
+    ):
+        # 每步最多等 10 秒，给按钮延迟渲染、变为可点击及页面跳转留出时间。
+        interaction_timeout = min(self.timeout_ms, 10_000)
+        button_selectors = ", ".join(f"{selector}:visible" for selector in selectors)
+        button = page.locator(button_selectors).first
+        # 共用一个探测窗口，使正常商品页可以在标题可见时提前进入后续检查。
+        signal = page.locator(f"{button_selectors}, {title_selector}:visible").first if title_selector else button
+        for reopens in range(3):
+            try:
+                await signal.wait_for(state="visible", timeout=interaction_timeout)
+            except PlaywrightTimeoutError:
                 return
+            # 两者同时可见时先处理中转控件，避免它遮挡后续页面操作。
+            if title_selector and not await button.is_visible():
+                return
+            if reopens == 2:
+                raise ContinueShoppingPending("重开商品链接后仍出现继续购物页")
+            await button.click(timeout=interaction_timeout)
+            try:
+                # 等原控件退出后再重开链接，避免打断仍在进行的导航。
+                await button.wait_for(state="hidden", timeout=interaction_timeout)
+            except PlaywrightTimeoutError as exc:
+                raise ContinueShoppingPending("点击继续购物后仍未离开中转页") from exc
+            if reject_selector and self._is_store_home(page.url, url):
+                cookie_diagnostics.append(await self._reject_optional_cookies(page, reject_selector, "站点首页"))
+            await self._reopen_product(page, url)
+
+    @staticmethod
+    def _is_store_home(address: str, product_url: str) -> bool:
+        landing, product = urlsplit(address), urlsplit(product_url)
+        return (landing.scheme == product.scheme and landing.hostname is not None
+                and landing.hostname.removeprefix("www.") == (product.hostname or "").removeprefix("www.")
+                and landing.path in ("", "/"))
 
     async def _reject_optional_cookies(self, page, selector: str, stage: str) -> tuple[bool, str]:
         """拒绝 Cookie 同意面板。
@@ -525,10 +546,7 @@ class PlaywrightScanner:
     async def _reopen_product(self, page, url: str) -> None:
         """重新访问原始商品链接。
 
-        点掉「继续购物」后的落点只有两种：真实商品页，或同站首页/中间页。
-        这里**不做落点判断**，无条件重进 —— 已经在商品页时重进是幂等的
-        （最多多花一次网络往返），在首页时重进正是需要的修复。一个动作覆盖
-        两种情况，比「判断是不是首页再决定要不要重进」更不容易出错。
+        仅在成功离开「继续购物」中转页后调用，避免漏掉首次访问已经就绪的商品页。
 
         唯一需要特殊处理的是导航中断：亚马逊自己会跳转，导致 Playwright 报
         "interrupted by another navigation" 或 "net::ERR_ABORTED"。这种错误

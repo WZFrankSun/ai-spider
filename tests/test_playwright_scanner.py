@@ -156,11 +156,13 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
         return scanner, manager
 
     async def test_successful_page_scan_returns_observation_and_closes_session(self):
-        scanner, manager = self.build(FakePage())
+        page = FakePage()
+        scanner, manager = self.build(page)
 
         observation = await scanner.scan(product())
 
         self.assertEqual(observation.status, ProductScanStatus.HEALTHY)
+        self.assertEqual([url for url, _ in page.goto_calls], [product().url])
         self.assertEqual(observation.matched_phrase, "Add to cart")
         self.assertIsInstance(observation.started_at, datetime)
         self.assertIsInstance(observation.finished_at, datetime)
@@ -174,8 +176,7 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
 
         page = FakePage()
         button = Mock()
-        button.count = AsyncMock(return_value=1)
-        button.is_visible = AsyncMock(return_value=True)
+        button.wait_for = AsyncMock(side_effect=[None, None, PlaywrightTimeoutError("no second gate")])
         button.click = AsyncMock()
         selector = 'button:text-is("Weiter shoppen")'
         page.locator = Mock(return_value=Mock(first=button))
@@ -195,7 +196,7 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
         observation = await scanner.scan(product())
 
         self.assertEqual(observation.status, ProductScanStatus.HEALTHY)
-        page.locator.assert_any_call(selector)
+        page.locator.assert_any_call(selector + ":visible")
         self.assertEqual([url for url, _ in page.goto_calls], [product().url] * 2)
 
     def test_amazon_continue_selectors_cover_italian_alternate_label(self):
@@ -205,7 +206,45 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('button:text-is("Continua con gli acquisti")', selectors)
         self.assertIn('input[type="submit"][value="Continua con gli acquisti"]', selectors)
 
-    async def test_reopens_original_product_before_cookie_handling_for_each_landing_page(self):
+    async def test_scan_waits_for_title_or_continue_shopping_with_button_priority(self):
+        from unittest.mock import Mock, call
+
+        for scenario in ("title", "both", "timeout"):
+            with self.subTest(scenario=scenario):
+                page = FakePage()
+                button = Mock(wait_for=AsyncMock(), click=AsyncMock())
+                button.is_visible = AsyncMock(side_effect=[True, False] if scenario == "both" else [False])
+                signal = Mock(wait_for=AsyncMock(
+                    side_effect=PlaywrightTimeoutError("no title or button") if scenario == "timeout" else None,
+                ))
+                page.locator = {
+                    "#continue:visible": Mock(first=button),
+                    "#continue:visible, #productTitle:visible": Mock(first=signal),
+                }.__getitem__
+                scanner, _ = self.build(page)
+                scanner.timeout_ms = 30_000
+                profile = FakeProfile()
+                profile.location = {"continue_selectors": ["#continue"]}
+                profile.selectors = {"product_title": "#productTitle"}
+                scanner.platform_registry = Mock()
+                scanner.platform_registry.load.return_value = profile
+
+                observation = await scanner.scan(product())
+
+                self.assertEqual(observation.status, ProductScanStatus.HEALTHY, observation.error_message)
+                if scenario == "both":
+                    button.click.assert_awaited_once_with(timeout=10_000)
+                    button.wait_for.assert_awaited_once_with(state="hidden", timeout=10_000)
+                    self.assertEqual(signal.wait_for.await_args_list, [call(state="visible", timeout=10_000)] * 2)
+                    self.assertEqual([url for url, _ in page.goto_calls], [product().url] * 2)
+                else:
+                    button.click.assert_not_awaited()
+                    button.wait_for.assert_not_awaited()
+                    signal.wait_for.assert_awaited_once_with(state="visible", timeout=10_000)
+                    self.assertEqual([url for url, _ in page.goto_calls], [product().url])
+                scanner._configure_delivery.assert_awaited_once()
+
+    async def test_handles_homepage_cookie_before_reopening_original_product(self):
         from unittest.mock import AsyncMock, Mock
 
         current_product = product()
@@ -224,14 +263,17 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
                     page.url = landing
 
                 async def reject_cookie(**kwargs):
-                    self.assertEqual(len(page.goto_calls), 2)
-                    self.assertEqual(page.url, current_product.url)
+                    on_homepage = landing == "https://www.amazon.de/"
+                    self.assertEqual(len(page.goto_calls), 1 if on_homepage else 2)
+                    self.assertEqual(page.url, landing if on_homepage else current_product.url)
 
                 page.goto = goto
-                button = Mock(count=AsyncMock(return_value=1), is_visible=AsyncMock(return_value=True),
-                              click=AsyncMock(side_effect=click_continue))
+                button = Mock(
+                    wait_for=AsyncMock(side_effect=[None, None, PlaywrightTimeoutError("no second gate")]),
+                    click=AsyncMock(side_effect=click_continue),
+                )
                 reject = Mock(click=AsyncMock(side_effect=reject_cookie), wait_for=AsyncMock(
-                    side_effect=[None, None, PlaywrightTimeoutError("already dismissed")]
+                    side_effect=[None, None] + [PlaywrightTimeoutError("already dismissed")] * 3
                 ))
                 page.locator = lambda selector: Mock(first=reject if selector == "#reject" else button)
                 scanner, _ = self.build(page)
@@ -369,8 +411,7 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
 
         page = FakePage()
         button = Mock(
-            count=AsyncMock(return_value=1),
-            is_visible=AsyncMock(return_value=True),
+            wait_for=AsyncMock(),
             click=AsyncMock(side_effect=PlaywrightTimeoutError("click timed out")),
         )
         page.locator = Mock(return_value=Mock(first=button))
@@ -387,6 +428,56 @@ class PlaywrightScannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation.error_code, ScanErrorCode.READY_SELECTOR_FAILED)
         self.assertEqual(observation.full_screenshot_path, "/tmp/full-1.png")
         self.assertEqual(page.waited_selectors, [])
+
+    async def test_continue_shopping_handles_one_gate_reappearance_after_reopening(self):
+        from unittest.mock import AsyncMock, Mock, call
+
+        page = FakePage()
+        button = Mock(
+            wait_for=AsyncMock(side_effect=[None, None, None, None, PlaywrightTimeoutError("gate cleared")]),
+            click=AsyncMock(),
+        )
+        page.locator = Mock(return_value=Mock(first=button))
+        scanner, _ = self.build(page)
+        scanner.timeout_ms = 30_000
+        profile = FakeProfile()
+        profile.location = {"continue_selectors": ["#continue"]}
+        scanner.platform_registry = Mock()
+        scanner.platform_registry.load.return_value = profile
+
+        observation = await scanner.scan(product())
+
+        self.assertEqual(observation.status, ProductScanStatus.HEALTHY)
+        self.assertEqual(button.click.await_args_list, [call(timeout=10_000)] * 2)
+        self.assertEqual(button.wait_for.await_args_list, [
+            call(state="visible", timeout=10_000),
+            call(state="hidden", timeout=10_000),
+            call(state="visible", timeout=10_000),
+            call(state="hidden", timeout=10_000),
+            call(state="visible", timeout=10_000),
+        ])
+        self.assertEqual([url for url, _ in page.goto_calls], [product().url] * 3)
+
+    async def test_continue_shopping_stops_scan_when_click_leaves_gate_visible(self):
+        from unittest.mock import AsyncMock, Mock
+
+        page = FakePage()
+        button = Mock(wait_for=AsyncMock(side_effect=[None, PlaywrightTimeoutError("still visible")]), click=AsyncMock())
+        page.locator = Mock(return_value=Mock(first=button))
+        scanner, _ = self.build(page)
+        scanner.artifact_store = RecordingArtifactStore()
+        profile = FakeProfile()
+        profile.location = {"continue_selectors": ["#continue"]}
+        scanner.platform_registry = Mock()
+        scanner.platform_registry.load.return_value = profile
+
+        observation = await scanner.scan(product())
+
+        self.assertEqual(observation.status, ProductScanStatus.TECHNICAL_FAILURE)
+        self.assertEqual(observation.error_code, ScanErrorCode.READY_SELECTOR_MISSING)
+        self.assertEqual(observation.full_screenshot_path, "/tmp/full-1.png")
+        self.assertEqual(page.waited_selectors, [])
+        self.assertEqual([url for url, _ in page.goto_calls], [product().url])
 
     async def test_navigation_timeout_maps_to_technical_failure(self):
         scanner, manager = self.build(FakePage(goto_error=PlaywrightTimeoutError("timed out")))

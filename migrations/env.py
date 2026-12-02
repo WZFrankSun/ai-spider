@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.monitoring.adapters.mysql.models import Base
+from app.monitoring.runtime_config import load_monitoring_config
 
 
 config = context.config
@@ -31,7 +32,10 @@ def _load_dotenv() -> dict[str, str]:
 
 
 def _database_url() -> str:
-    url = _load_dotenv().get("MONITORING_DATABASE_URL", "").strip()
+    values = _load_dotenv()
+    url = values.get("MONITORING_DATABASE_URL", "").strip()
+    if values.get("MONITORING_WORKBUDDY_ENABLED", "").strip().lower() in {"true", "1", "yes", "on"}:
+        load_monitoring_config({**values, "MONITORING_MODE": "real"})
     if not url:
         raise RuntimeError("MONITORING_DATABASE_URL is required for Alembic")
     if "/cart_monitor" not in url.split("?", 1)[0]:

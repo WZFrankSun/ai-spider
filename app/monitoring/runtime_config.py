@@ -47,6 +47,11 @@ class MonitoringRuntimeConfig:
     browser_args: tuple[str, ...] = ()
     log_dir: Path = PROJECT_ROOT / "output" / "logs"
     log_level: str = "INFO"
+    workbuddy_enabled: bool = False
+    workbuddy_allowed_ips: tuple[str, ...] = ()
+    workbuddy_operators: str = field(default="", repr=False)
+    workbuddy_root: Path | None = None
+    workbuddy_shared_database: bool = False
 
 
 def load_monitoring_config(
@@ -83,7 +88,8 @@ def load_monitoring_config(
     if log_level not in {"INFO", "WARNING", "ERROR"}:
         raise ValueError("MONITORING_LOG_LEVEL must be INFO, WARNING, or ERROR")
 
-    return MonitoringRuntimeConfig(
+    pilot_root = values.get("MONITORING_WORKBUDDY_ROOT", "").strip()
+    config = MonitoringRuntimeConfig(
         mode=mode,  # type: ignore[arg-type]
         input_mode=input_mode,  # type: ignore[arg-type]
         catalog_path=_resolve(root, values.get("MONITORING_CATALOG_PATH", "config/products.real.json"), root),
@@ -126,7 +132,54 @@ def load_monitoring_config(
         browser_args=_csv(values.get("MONITORING_BROWSER_ARGS", "")),
         log_dir=_resolve(root, values.get("MONITORING_LOG_DIR", "output/logs"), root),
         log_level=log_level,
+        workbuddy_enabled=_as_bool(values.get("MONITORING_WORKBUDDY_ENABLED", "false")),
+        workbuddy_allowed_ips=_csv(values.get("MONITORING_WORKBUDDY_ALLOWED_IPS", "")),
+        workbuddy_operators=values.get("MONITORING_WORKBUDDY_OPERATORS", ""),
+        workbuddy_root=_resolve(root, pilot_root, root) if pilot_root else None,
+        workbuddy_shared_database=_as_bool(values.get("MONITORING_WORKBUDDY_SHARED_DATABASE", "false")),
     )
+    validate_workbuddy_isolation(config)
+    return config
+
+
+def validate_workbuddy_isolation(config: MonitoringRuntimeConfig) -> None:
+    if not config.workbuddy_enabled or config.mode != "real":
+        return
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    if config.workbuddy_shared_database:
+        try:
+            url = make_url(config.database_url)
+        except ArgumentError:
+            raise ValueError("Shared WorkBuddy requires local MySQL cart_monitor") from None
+        if (url.get_backend_name() != "mysql" or url.database != "cart_monitor"
+                or url.host not in ("127.0.0.1", "localhost") or url.port not in (None, 3306) or url.query):
+            raise ValueError("Shared WorkBuddy requires local MySQL cart_monitor")
+        return
+
+    root = config.workbuddy_root.resolve() if config.workbuddy_root else None
+    artifact = config.artifact_root.resolve()
+    logs = config.log_dir.resolve()
+    diagnostics = (artifact.parent / "delivery-diagnostics").resolve()
+    output = (PROJECT_ROOT / "output").resolve()
+    existing_output = (output / "artifacts", output / "logs", output / "delivery-diagnostics")
+    if (root is None or root in (PROJECT_ROOT, output) or root in output.parents
+            or any(root.is_relative_to(path.resolve()) for path in existing_output)
+            or any(path == root or not path.is_relative_to(root) for path in (artifact, logs, diagnostics))
+            or config.port == 8000 or config.scheduler_enabled or config.daily_maintenance_enabled
+            or config.archive_enabled or config.artifact_cleanup_enabled):
+        raise ValueError("WorkBuddy pilot requires isolated output and port with automation disabled")
+    try:
+        url = make_url(config.database_url)
+    except ArgumentError:
+        raise ValueError("WorkBuddy pilot requires an isolated database") from None
+    sqlite = url.get_backend_name() == "sqlite" and url.database and Path(url.database).resolve().is_relative_to(root)
+    mysql = (url.get_backend_name() == "mysql" and url.database == "cart_monitor"
+             and url.host in ("127.0.0.1", "localhost") and url.port not in (None, 3306))
+    # 驱动查询参数可覆盖 URL 中已经校验的主机、数据库和文件。
+    if url.query or not (sqlite or mysql):
+        raise ValueError("WorkBuddy pilot requires an isolated database")
 
 
 def validate_real_prerequisites(config: MonitoringRuntimeConfig) -> list[str]:

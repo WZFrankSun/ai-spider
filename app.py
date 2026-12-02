@@ -56,7 +56,7 @@ if __name__ == "__main__":
     # 批次重启恢复依赖单服务进程，避免误结束其他 worker 的活动批次。
     try:
         uvicorn.run(app, host=config.host, port=config.port, reload=False, workers=1,
-                    log_config=None, access_log=False)
+                    log_config=None, access_log=False, proxy_headers=not config.workbuddy_enabled)
     except SystemExit as error:
         if error.code:
             log_event(logger, logging.ERROR, "service_exit_failed", stage="server")

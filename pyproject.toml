@@ -21,6 +21,9 @@ dependencies = [
     "aiosqlite>=0.20,<1",
 ]
 
+[project.optional-dependencies]
+workbuddy = ["mcp>=1.30,<2", "httpx>=0.28,<1"]
+
 [dependency-groups]
 dev = ["httpx2"]
 

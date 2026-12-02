@@ -2,6 +2,8 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-12-02｜新增 WorkBuddy 本机 Streamable HTTP 接入｜MCP 服务、HTTP 配置示例、本机试用指南和回归测试｜新增 8011 本机入口，按请求复用后端个人鉴权，保留 stdio｜277 项通过；本机 MCP SDK Live 分别为 healthy、inventory_risk，库存告警 reopened；未执行局域网、双人和 WorkBuddy 桌面验收。
+
 - 2026-12-02｜商品标题可见时提前结束中转探测｜playwright_scanner.py、test_playwright_scanner.py、页面点击流程文档｜标题与继续购物共用探测窗口，两者同时可见时优先处理中转，分支之后沿用原等待｜275 项通过，Chromium 三种页面模拟与 Mermaid 渲染通过；未执行 Live 验收，等待确认 8000 服务重启。
 
 - 2026-12-02｜延长 Amazon 继续购物交互等待｜playwright_scanner.py、test_playwright_scanner.py、页面点击流程文档｜按钮出现、点击完成、按钮消失各最多等待 10 秒｜274 项通过，Chromium 延迟交互通过，三张 Mermaid 图渲染通过；8000 Live 两个样例分别 healthy、inventory_risk，库存告警 reopened。

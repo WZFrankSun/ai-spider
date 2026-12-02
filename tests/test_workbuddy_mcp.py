@@ -6,6 +6,18 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "Install the workbuddy extra")
 class WorkBuddyMcpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_http_rejects_missing_credentials(self):
+        import httpx
+
+        from app.workbuddy_mcp.http_server import build_http_app
+
+        app = build_http_app("http://127.0.0.1:8000")
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8011",
+        ) as client:
+            response = await client.post("/mcp", json={})
+        self.assertEqual(response.status_code, 401)
+
     async def test_sdk_discovers_expected_stdio_tools(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
@@ -21,6 +33,43 @@ class WorkBuddyMcpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(next(tool for tool in tools if tool.name == "find_products").outputSchema)
         self.assertEqual(names, {"find_products", "preview_product_entry", "preview_scan_batch", "confirm_preview",
                                  "get_scan_status", "wait_for_scan_result", "list_inventory_alerts", "get_scan_evidence"})
+
+    async def test_http_establishes_mcp_and_uses_request_credentials(self):
+        import httpx
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+        from unittest.mock import patch
+
+        from app.workbuddy_mcp.client import PilotClient, failure
+        from app.workbuddy_mcp.http_server import build_http_app
+
+        token = "local-fixture-credential-123"
+        app = build_http_app("http://127.0.0.1:8000")
+        calls = []
+
+        async def upstream(client, method, path, **kwargs):
+            if client.headers["Authorization"] != "Bearer " + token:
+                return failure("UNAUTHORIZED", "fixture")
+            calls.append((method, path, kwargs))
+            return {"success": True, "data": {"operator_id": "pilot"}}
+
+        async with asyncio.timeout(10), app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8011",
+                headers={"Authorization": "Bearer " + token},
+            ) as http:
+                with patch.object(PilotClient, "request", upstream):
+                    rejected = await http.post("/mcp", headers={"Authorization": "Bearer " + "x" * 24}, json={})
+                    self.assertEqual(rejected.status_code, 401)
+                    async with streamable_http_client("http://127.0.0.1:8011/mcp", http_client=http) as (read, write, _):
+                        async with ClientSession(read, write) as session:
+                            await session.initialize()
+                            tools = (await session.list_tools()).tools
+                            self.assertEqual(len(tools), 8)
+                            result = await session.call_tool("find_products", {"country": "DE", "sku": "local-sku"})
+                            self.assertFalse(result.isError)
+                            self.assertEqual(result.structuredContent["data"]["operator_id"], "pilot")
+        self.assertIn(("GET", "/products", {"params": {"country": "DE", "sku": "local-sku"}}), calls)
 
     async def test_client_preserves_conflict_and_does_not_repeat_write_timeout(self):
         import httpx

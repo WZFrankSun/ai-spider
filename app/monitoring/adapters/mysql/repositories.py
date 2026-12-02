@@ -77,6 +77,14 @@ class SqlAlchemyScanBatchRepository:
             rows = await session.scalars(self._pending())
             return [self._batch(row) for row in rows]
 
+    async def recent_for(self, requested_by: str, *, limit: int) -> list[ScanBatch]:
+        table = ScanBatchModel
+        query = select(table).where(table.requested_by == requested_by).order_by(
+            func.coalesce(table.queued_at, table.started_at).desc(), table.id.desc(),
+        ).limit(limit)
+        async with self.session_factory() as session:
+            return [self._batch(row) for row in await session.scalars(query) if row.requested_by == requested_by]
+
     async def claim_next(self, now: datetime) -> ScanBatch | None:
         async with self.session_factory() as session, session.begin():
             running = await session.scalar(select(ScanBatchModel.id)

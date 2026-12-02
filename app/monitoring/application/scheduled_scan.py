@@ -75,10 +75,11 @@ class HourlyScanRunner:
         async def run_one(product: Product):
             async with semaphore:
                 try:
-                    result = await asyncio.wait_for(
-                        self.scan_product.execute(product.id),
-                        timeout=self.per_product_timeout_seconds,
-                    )
+                    if isinstance(self.scan_product, ScanProduct):
+                        result = await self.scan_product.execute(product.id, timeout_seconds=self.per_product_timeout_seconds)
+                    else:
+                        result = await asyncio.wait_for(self.scan_product.execute(product.id),
+                                                        timeout=self.per_product_timeout_seconds)
                     item = ScanBatchItem(
                         product.id, result.observation.status, datetime.now(timezone.utc),
                         result.observation.error_code, result.observation.error_message,

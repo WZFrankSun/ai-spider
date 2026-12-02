@@ -38,6 +38,10 @@ class MemoryScanBatchRepository:
         pending = [row for row in self.batches.values() if row.status == "queued"]
         return deepcopy(sorted(pending, key=lambda row: (row.queued_at or row.started_at, row.id)))
 
+    async def recent_for(self, requested_by: str, *, limit: int) -> list[ScanBatch]:
+        owned = [row for row in self.batches.values() if row.requested_by == requested_by]
+        return deepcopy(sorted(owned, key=lambda row: (row.queued_at or row.started_at, row.id), reverse=True)[:limit])
+
     async def claim_next(self, now: datetime) -> ScanBatch | None:
         if await self.has_running():
             return None

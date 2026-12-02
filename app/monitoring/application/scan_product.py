@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from asyncio import CancelledError
+from asyncio import CancelledError, Semaphore, wait_for
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from time import time_ns
@@ -13,7 +13,7 @@ from app.monitoring.application.ports import (
     ScanRepository,
     Scanner,
 )
-from app.monitoring.application.retry_policy import scan_with_retry
+from app.monitoring.application.retry_policy import scan_task_id, scan_with_retry
 from app.monitoring.domain.models import (
     Alert,
     AlertStatus,
@@ -33,11 +33,23 @@ class ScanInProgressError(RuntimeError):
 
 
 class ScanCoordinator:
-    def __init__(self):
+    def __init__(self, max_concurrency: int = 3):
         self._active: set[str] = set()
+        self._reserved: dict[str, str] = {}
+        self.slots = Semaphore(max_concurrency)
+
+    def reserve(self, task_id: str, product_ids: list[str]) -> None:
+        for id in product_ids:
+            if id in self._active or (id in self._reserved and self._reserved[id] != task_id):
+                raise ScanInProgressError(id)
+        self._reserved.update(dict.fromkeys(product_ids, task_id))
+
+    def release_batch(self, task_id: str) -> None:
+        self._reserved = {id: owner for id, owner in self._reserved.items() if owner != task_id}
 
     def acquire(self, product_id: str) -> None:
-        if product_id in self._active:
+        owner = self._reserved.get(product_id)
+        if product_id in self._active or (owner is not None and owner != scan_task_id.get()):
             raise ScanInProgressError(product_id)
         self._active.add(product_id)
 
@@ -75,40 +87,45 @@ class ScanProduct:
         self.retry_attempts = retry_attempts
         self.retry_backoff_seconds = retry_backoff_seconds
 
-    async def execute(self, product_id: str) -> ScanSummary:
+    async def execute(self, product_id: str, *, timeout_seconds: float | None = None) -> ScanSummary:
         self.coordinator.acquire(product_id)
         try:
-            product = await self.products.get(product_id)
-            if product is None:
-                raise KeyError(f"unknown product: {product_id}")
-            if not product.enabled:
-                raise ValueError(f"product disabled: {product_id}")
-
-            product.status = ProductScanStatus.SCANNING
-            try:
-                await self.products.save(product)
-                started_at = datetime.now(timezone.utc)
-                with diagnostic_round() as diagnostics:
-                    observation = await scan_with_retry(
-                        self.scanner,
-                        product,
-                        attempts=self.retry_attempts,
-                        backoff_seconds=self.retry_backoff_seconds,
-                    )
-                observation.started_at = started_at
-                product.status = observation.status
-                scan = _make_scan(product, observation)
-                await self.scans.add(scan)
-                alert = await self._apply_alert_policy(product, observation, scan.id)
-                await self.products.save(product)
-                diagnostics.persisted(product.id, scan.id)
-                return ScanSummary(product=product, scan=scan, observation=observation, alert=alert)
-            except (Exception, CancelledError):
-                product.status = ProductScanStatus.TECHNICAL_FAILURE
-                await self.products.save(product)
-                raise
+            async with self.coordinator.slots:
+                # 排队等浏览器额度不消耗本轮实际扫描超时。
+                return await wait_for(self._execute(product_id), timeout_seconds)
         finally:
             self.coordinator.release(product_id)
+
+    async def _execute(self, product_id: str) -> ScanSummary:
+        product = await self.products.get(product_id)
+        if product is None:
+            raise KeyError(f"unknown product: {product_id}")
+        if not product.enabled:
+            raise ValueError(f"product disabled: {product_id}")
+
+        product.status = ProductScanStatus.SCANNING
+        try:
+            await self.products.save(product)
+            started_at = datetime.now(timezone.utc)
+            with diagnostic_round() as diagnostics:
+                observation = await scan_with_retry(
+                    self.scanner,
+                    product,
+                    attempts=self.retry_attempts,
+                    backoff_seconds=self.retry_backoff_seconds,
+                )
+            observation.started_at = started_at
+            product.status = observation.status
+            scan = _make_scan(product, observation)
+            await self.scans.add(scan)
+            alert = await self._apply_alert_policy(product, observation, scan.id)
+            await self.products.save(product)
+            diagnostics.persisted(product.id, scan.id)
+            return ScanSummary(product=product, scan=scan, observation=observation, alert=alert)
+        except (Exception, CancelledError):
+            product.status = ProductScanStatus.TECHNICAL_FAILURE
+            await self.products.save(product)
+            raise
 
     async def _apply_alert_policy(
         self,

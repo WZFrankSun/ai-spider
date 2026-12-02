@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from app.monitoring.application.ports import ScanBatchRepository
 from app.monitoring.application.retry_policy import scan_task_id
+from app.monitoring.application.scan_product import ScanInProgressError
 from app.monitoring.application.scheduled_scan import HourlyScanRunner
 from app.monitoring.domain.models import Product
 from app.monitoring.domain.policies import supports_live_scan
@@ -14,13 +15,16 @@ logger = logging.getLogger(__name__)
 
 
 class ScanBatchRunningError(RuntimeError):
-    pass
+    def __init__(self, message, product_ids=()):
+        super().__init__(message)
+        self.product_ids = sorted(product_ids)
 
 
 class ScanBatches:
     def __init__(self, repository: ScanBatchRepository, runner: HourlyScanRunner):
         self.repository = repository
         self.runner = runner
+        self.coordinator = getattr(getattr(runner, "scan_product", None), "coordinator", None)
         self._start_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -37,13 +41,24 @@ class ScanBatches:
             if not ids and enqueue_if_busy:
                 raise ValueError("没有可扫描的商品")
             reserved = {id for row in active for id in (row.requested_product_ids or ())}
-            if reserved.intersection(ids):
-                raise ScanBatchRunningError("所选商品已在运行中或等待中的批次里")
+            conflicts = reserved.intersection(ids)
+            if conflicts:
+                raise ScanBatchRunningError("所选商品已在运行中或等待中的批次里", conflicts)
             now = datetime.now(timezone.utc)
             batch = ScanBatch(uuid4().hex, len(products), now, requested_by,
                               status="queued" if busy else "running", queued_at=now if busy else None,
                               requested_product_ids=ids)
-            await self.repository.create(batch)
+            if self.coordinator:
+                try:
+                    self.coordinator.reserve(batch.id, ids)
+                except ScanInProgressError as exc:
+                    raise ScanBatchRunningError("所选商品正在扫描或复查", [exc.product_id]) from exc
+            try:
+                await self.repository.create(batch)
+            except BaseException:
+                if self.coordinator:
+                    self.coordinator.release_batch(batch.id)
+                raise
             if busy:
                 self._log_batch("batch_queued", batch)
             if self._task is None:
@@ -58,6 +73,9 @@ class ScanBatches:
 
     async def get(self, task_id: str, *, item_limit: int | None = 200):
         return await self.repository.get(task_id, item_limit=item_limit)
+
+    async def recent_for(self, requested_by: str, *, limit: int = 10):
+        return await self.repository.recent_for(requested_by, limit=limit)
 
     async def running_id(self) -> str | None:
         return await self.repository.running_id()
@@ -74,7 +92,13 @@ class ScanBatches:
 
     async def resume_pending(self) -> None:
         async with self._start_lock:
-            if self._task is None and not self._stopping and await self.repository.list_pending():
+            if self._task is not None or self._stopping:
+                return
+            pending = await self.repository.list_pending()
+            if self.coordinator:
+                for batch in pending:
+                    self.coordinator.reserve(batch.id, batch.requested_product_ids or [])
+            if pending:
                 self._task = asyncio.create_task(self._drain())
 
     async def stop(self) -> None:
@@ -155,6 +179,8 @@ class ScanBatches:
                     # 前批状态未提交时等待重试，避免推进队列造成重复执行。
                     await asyncio.sleep(2)
                 else:
+                    if self.coordinator:
+                        self.coordinator.release_batch(task_id)
                     event = "batch_interrupted" if interrupted else "batch_failed" if message else "batch_finished"
                     await self._log_finished(event, task_id)
                     break

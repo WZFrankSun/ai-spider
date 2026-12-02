@@ -2,6 +2,16 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-12-02｜商品标题可见时提前结束中转探测｜playwright_scanner.py、test_playwright_scanner.py、页面点击流程文档｜标题与继续购物共用探测窗口，两者同时可见时优先处理中转，分支之后沿用原等待｜275 项通过，Chromium 三种页面模拟与 Mermaid 渲染通过；未执行 Live 验收，等待确认 8000 服务重启。
+
+- 2026-12-02｜延长 Amazon 继续购物交互等待｜playwright_scanner.py、test_playwright_scanner.py、页面点击流程文档｜按钮出现、点击完成、按钮消失各最多等待 10 秒｜274 项通过，Chromium 延迟交互通过，三张 Mermaid 图渲染通过；8000 Live 两个样例分别 healthy、inventory_risk，库存告警 reopened。
+
+- 2026-12-02｜修正 Amazon「继续购物」中转页处理｜playwright_scanner.py、test_playwright_scanner.py｜等待按钮出现及中转页退出，先处理同站首页 Cookie 再重开商品页，重现时最多再处理一次｜274 项测试通过；德语与西语 Chromium 模拟通过；8000 Live 两个样例分别 healthy、inventory_risk，库存告警 reopened。
+
+- 2026-12-02｜允许网页与 WorkBuddy 共用本机 MySQL｜运行配置、环境变量示例、试用手册、配置测试｜显式启用共享库模式，连接本机 8000 和 MySQL cart_monitor｜272 项通过；隔离 Live 健康通过，风险样例 READY_SELECTOR_MISSING；常驻服务已关闭。
+
+- 2026-12-02｜实现 WorkBuddy 双人 stdio 隔离试用接口｜认证与确认 API、共享扫描协调器、MCP、Skill、文档及测试｜个人凭据、确认范围、共享队列与并发，支持批次结果回查及授权截图｜271 项通过；隔离 MySQL 升至 008；双 stdio 会话验证；Live 健康样例至少一次通过，风险样例 READY_SELECTOR_MISSING 未通过；实际桌面和异机待验。
+
 - 2026-12-01｜记录批次生命周期与扫描故障｜批次用例、重试策略、日志回归和 SPEC｜记录入队、开始、完成、中断、商品故障及实际尝试次数，按任务和商品 ID 串联排查｜261 项测试通过；隔离 Live 验证批次日志顺序及重试恢复，结果 healthy、inventory_risk，库存告警 open。
 
 - 2026-12-01｜配置本地服务日志与轮转｜服务入口、日志配置、环境变量、实施方案和测试｜UTF-8 日志落盘、限制大小与保留期，启动失败可查，安全输出异常摘要｜258 项测试通过；隔离验证启动失败和日志轮转；Live 分别为 healthy、inventory_risk，库存告警 open。

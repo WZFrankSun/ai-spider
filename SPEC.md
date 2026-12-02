@@ -893,7 +893,13 @@ candidate.relative_to(root)   # 越界则 404
 
 **领域层不得导入** FastAPI、Playwright、SQLAlchemy、Tesseract、MySQL SDK。
 
-## 16.1 服务运行日志
+## 16.1 WorkBuddy stdio 隔离试用
+
+通过 `python -m app.workbuddy_mcp.server` 启动本机 MCP。两台电脑各自配置凭据和同一试用服务地址，服务端通过 `/api/workbuddy/v1` 提供受限的商品、告警、批次查询及预览和确认。试用 Token 在运行配置中映射到实际操作者。写入以已确认的预览为准；重叠批次整体拒绝。网页和试用工具共用后端商品锁及浏览器并发额度。
+
+试用入口默认关闭。开发验证使用独立端口、数据库和产物目录。设置 `MONITORING_WORKBUDDY_SHARED_DATABASE=true` 后，现有本机 8000 服务可让网页和 WorkBuddy 共用本机 MySQL `cart_monitor`。客户端超时可通过本人近期批次找回任务 ID。客户端安装、允许设备配置和验收步骤见 `docs/workbuddy/stdio-pilot-runbook.md`。
+
+## 16.2 服务运行日志
 
 服务默认写入 `output/logs/service.log`，可用 `MONITORING_LOG_DIR` 配置目录，默认级别 `INFO`，可用 `MONITORING_LOG_LEVEL` 切到 `WARNING` 或 `ERROR`。日志采用 UTC 时间和 UTF-8 的逐行 JSON，单文件目标上限 10 MiB，最多 7 份轮转文件。启动和写入检查会清理满 7 天的轮转文件，写入量较大时较旧记录可能更早轮出。
 

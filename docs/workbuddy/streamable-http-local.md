@@ -14,4 +14,22 @@
 
 停止 MCP 时，在启动它的终端按 Ctrl+C。若需要回到旧入口，在 WorkBuddy 恢复 [stdio 配置](../../integrations/workbuddy/mcp.stdio.example.json)。对于已经提交的批次，使用同一运营身份和原任务 ID 查询。
 
-当前验证范围是本机和一个运营身份。局域网连通和双人实际试用留待后续验证。
+## 局域网试用
+
+在主机上把启动命令改为下列形式。示例 IP 为当前试用主机地址，按实际地址替换。8000 仍使用本机回环地址。
+
+```powershell
+.venv/Scripts/python.exe -m app.workbuddy_mcp.http_server --host 192.168.1.213
+```
+
+取得运营电脑的 IPv4 地址后，在主机上用管理员 PowerShell 放行。把 `<运营电脑IPv4>` 替换为运营的实际地址。多个地址可逐项列入数组。地址未提供时先保留占位。
+
+```powershell
+$operatorIps = @('<运营电脑IPv4>')
+New-NetFirewallRule -DisplayName 'AI-Spider MCP 8011 局域网试用' `
+  -Direction Inbound -Action Allow -Protocol TCP `
+  -LocalAddress 192.168.1.213 -LocalPort 8011 `
+  -RemoteAddress $operatorIps -Profile Private
+```
+
+运营在自己的电脑运行 `Test-NetConnection 192.168.1.213 -Port 8011`，然后将模板的 URL 改为 `http://192.168.1.213:8011/mcp`，用个人凭据查询一条已录入的 SKU。运营端真实连通和双人试用需分别实测。

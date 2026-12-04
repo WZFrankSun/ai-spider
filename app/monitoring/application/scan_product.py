@@ -48,6 +48,7 @@ class ScanCoordinator:
         self._reserved = {id: owner for id, owner in self._reserved.items() if owner != task_id}
 
     def acquire(self, product_id: str) -> None:
+        # 只有预约该商品的批次可以执行，其他入口仍需等待预约释放。
         owner = self._reserved.get(product_id)
         if product_id in self._active or (owner is not None and owner != scan_task_id.get()):
             raise ScanInProgressError(product_id)
@@ -133,6 +134,7 @@ class ScanProduct:
         observation: ScanObservation,
         scan_id: str,
     ) -> Alert | None:
+        # 常规监测只写入库存风险，恢复需要走复查，避免一次普通扫描关闭待处理告警。
         if observation.status != ProductScanStatus.INVENTORY_RISK:
             return None
 

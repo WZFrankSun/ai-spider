@@ -44,7 +44,7 @@ class WorkBuddyMcpTests(unittest.IsolatedAsyncioTestCase):
         from app.workbuddy_mcp.http_server import build_http_app
 
         token = "local-fixture-credential-123"
-        app = build_http_app("http://127.0.0.1:8000")
+        app = build_http_app("http://127.0.0.1:8000", bind_host="192.168.1.213")
         calls = []
 
         async def upstream(client, method, path, **kwargs):
@@ -55,13 +55,15 @@ class WorkBuddyMcpTests(unittest.IsolatedAsyncioTestCase):
 
         async with asyncio.timeout(10), app.router.lifespan_context(app):
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8011",
+                transport=httpx.ASGITransport(app=app), base_url="http://192.168.1.213:8011",
                 headers={"Authorization": "Bearer " + token},
             ) as http:
                 with patch.object(PilotClient, "request", upstream):
                     rejected = await http.post("/mcp", headers={"Authorization": "Bearer " + "x" * 24}, json={})
                     self.assertEqual(rejected.status_code, 401)
-                    async with streamable_http_client("http://127.0.0.1:8011/mcp", http_client=http) as (read, write, _):
+                    wrong_host = await http.post("/mcp", headers={"Host": "unexpected.example:8011"}, json={})
+                    self.assertEqual(wrong_host.status_code, 421)
+                    async with streamable_http_client("http://192.168.1.213:8011/mcp", http_client=http) as (read, write, _):
                         async with ClientSession(read, write) as session:
                             await session.initialize()
                             tools = (await session.list_tools()).tools

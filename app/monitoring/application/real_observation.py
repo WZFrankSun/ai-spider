@@ -156,7 +156,7 @@ async def find_usable_add_to_cart_button(page):
             try:
                 if not await candidate.is_visible() or not await candidate.is_enabled():
                     continue
-                # Run Playwright actionability checks without sending a click.
+                # 最多等 2 秒确认控件可接收点击，避免真正触发加购。
                 await candidate.click(trial=True, timeout=2_000)
                 return True, candidate
             except Exception:

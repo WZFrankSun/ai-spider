@@ -2,6 +2,12 @@
 
 每次任务记一条，写明日期、目的、涉及文件、具体变化和测试结果。
 
+- 2026-12-03｜同步 Katie 和 Rocky 运营名单｜schemas.py、workbuddy_auth.py、index.html、test_workbuddy_previews.py｜鉴权和录入共用添加人名单，网页补充选项，并校验本机运营配置｜278 项测试通过；新版 8000 Live 两个样例分别 healthy、inventory_risk，库存告警 reopened；两人身份和批次归属已核对，新开回环 MCP 握手通过，现有局域网 MCP 请求超时。
+
+- 2026-12-03｜补充核心功能索引和中文注释｜CORE_CODE_MAP.md、扫描用例、判定、维护、MySQL 仓储及 WorkBuddy 路由｜标注核心代码入口、预约与计数一致性、取证及维护边界｜277 项测试通过，六个 Python 文件语法树一致；仅文档和注释，未执行 Live 验收。
+
+- 2026-12-02｜支持指定 WorkBuddy MCP 局域网监听地址｜HTTP MCP 服务、MCP 工具注册、回归测试和试用指南｜新增 `--host`，只允许对应 Host 与 Origin，提供运营 IP 防火墙占位｜277 项通过；本机以局域网地址完成 MCP 握手和商品查询；Live 提交超时，结果待核对，未完成验收。
+
 - 2026-12-02｜新增 WorkBuddy 本机 Streamable HTTP 接入｜MCP 服务、HTTP 配置示例、本机试用指南和回归测试｜新增 8011 本机入口，按请求复用后端个人鉴权，保留 stdio｜277 项通过；本机 MCP SDK Live 分别为 healthy、inventory_risk，库存告警 reopened；未执行局域网、双人和 WorkBuddy 桌面验收。
 
 - 2026-12-02｜商品标题可见时提前结束中转探测｜playwright_scanner.py、test_playwright_scanner.py、页面点击流程文档｜标题与继续购物共用探测窗口，两者同时可见时优先处理中转，分支之后沿用原等待｜275 项通过，Chromium 三种页面模拟与 Mermaid 渲染通过；未执行 Live 验收，等待确认 8000 服务重启。

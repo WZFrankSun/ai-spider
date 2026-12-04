@@ -3,10 +3,12 @@ import re
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 from secrets import compare_digest
+from typing import get_args
 
 from fastapi import Header
 
 from .errors import ErrorCode, api_error
+from .schemas import ProductAddedBy
 
 
 PREFIX = "/api/workbuddy/v1"
@@ -31,9 +33,11 @@ class PilotAccess:
             self.operators = [PilotOperator(id, value["added_by"], value["token"]) for id, value in data.items()]
             if not self.operators or len({row.token for row in self.operators}) != len(self.operators):
                 raise ValueError
+            # 与录入接口使用同一份名单，避免账号通过鉴权后无法确认录入。
+            allowed_names = get_args(ProductAddedBy)
             for row in self.operators:
                 if (not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", row.id)
-                        or row.added_by not in ("Frank", "Lvy", "Nova", "Drake")
+                        or row.added_by not in allowed_names
                         or not re.fullmatch(r"[a-zA-Z0-9_-]{24,128}", row.token)):
                     raise ValueError
         except (AttributeError, KeyError, TypeError, ValueError):

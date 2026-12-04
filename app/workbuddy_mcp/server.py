@@ -5,12 +5,17 @@ from time import monotonic
 from typing import Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP, Image
+from mcp.server.transport_security import TransportSecuritySettings
 
 from .client import PilotClient, failure, segment
 
 
-def build_server(client: PilotClient | None = None) -> FastMCP:
-    mcp = FastMCP("AI-Spider", stateless_http=True, json_response=True)
+def build_server(
+    client: PilotClient | None = None, *, transport_security: TransportSecuritySettings | None = None,
+) -> FastMCP:
+    mcp = FastMCP(
+        "AI-Spider", stateless_http=True, json_response=True, transport_security=transport_security,
+    )
 
     def upstream(ctx: Context) -> PilotClient:
         # HTTP 凭据只在当前请求内流转，避免并发调用共享运营身份。

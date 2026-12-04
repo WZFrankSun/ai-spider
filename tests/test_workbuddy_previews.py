@@ -1,4 +1,6 @@
+import json
 import unittest
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
@@ -23,6 +25,30 @@ class PreviewExpirationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WorkBuddyPreviewTests(unittest.TestCase):
+    def test_katie_and_rocky_can_confirm_product_entry(self):
+        state = MonitoringContainer.demo()
+        state.mode = "real"
+        config = pilot_config()
+        operators = json.loads(config.workbuddy_operators)
+        operators["owner"]["added_by"] = "Katie"
+        operators["operator"]["added_by"] = "Rocky"
+        config = replace(config, workbuddy_operators=json.dumps(operators))
+        with TestClient(create_monitoring_app(state, monitoring_config=config),
+                        client=("127.0.0.1", 1234)) as client:
+            for name, headers in (("Katie", OWNER), ("Rocky", OPERATOR)):
+                with self.subTest(name=name):
+                    response = client.post(PREFIX + "/products/preview", headers=headers, json={
+                        "platform": "amazon", "country": "DE", "store_code": "H1-A1", "name": "Fixture",
+                        "sku": "WB-" + name, "url": "https://www.amazon.de/dp/B0FJ8QL44H",
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    preview = response.json()["data"]
+                    self.assertEqual(preview["details"]["added_by"], name)
+                    result = client.post(PREFIX + "/confirm", headers=headers, json={"preview_id": preview["preview_id"]})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    product = client.portal.call(state.products.get, result.json()["data"]["product_id"])
+                    self.assertEqual(product.added_by, name)
+
     def test_preview_is_bound_to_owner_and_confirm_replays_saved_result(self):
         state = MonitoringContainer.demo()
         state.mode = "real"

@@ -121,6 +121,7 @@ def build_pilot_router(state, access: PilotAccess, screenshot, create_product, p
     async def preview_batch(body: ScanPreviewRequest, operator: PilotOperator = auth):
         country = body.country.upper()
         available = await station_products(country)
+        # 只有省略清单才表示全站，空清单直接拒绝以免零选择被误作全量。
         ids = sorted(available) if body.product_ids is None else body.product_ids
         if not ids or len(set(ids)) != len(ids) or set(ids) - available.keys():
             raise api_error(400, ErrorCode.VALIDATION_ERROR, "商品清单为空、重复或含本站不可扫描商品")

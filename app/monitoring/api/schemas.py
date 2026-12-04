@@ -76,5 +76,8 @@ class ProductEntryFields(BaseModel):
         return self
 
 
+ProductAddedBy = Literal["Frank", "Lvy", "Nova", "Drake", "Katie", "Rocky"]
+
+
 class ProductEntryRequest(ProductEntryFields):
-    added_by: Literal["Frank", "Lvy", "Nova", "Drake"]
+    added_by: ProductAddedBy

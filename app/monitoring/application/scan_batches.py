@@ -40,6 +40,7 @@ class ScanBatches:
             ids = [product.id for product in products]
             if not ids and enqueue_if_busy:
                 raise ValueError("没有可扫描的商品")
+            # 等待中的商品也纳入冲突检查，避免同一商品被多个已接受的批次重复处理。
             reserved = {id for row in active for id in (row.requested_product_ids or ())}
             conflicts = reserved.intersection(ids)
             if conflicts:
@@ -50,6 +51,7 @@ class ScanBatches:
                               requested_product_ids=ids)
             if self.coordinator:
                 try:
+                    # 与单扫及复查共用预约，避免从另一个入口绕过批次检查。
                     self.coordinator.reserve(batch.id, ids)
                 except ScanInProgressError as exc:
                     raise ScanBatchRunningError("所选商品正在扫描或复查", [exc.product_id]) from exc
@@ -126,6 +128,7 @@ class ScanBatches:
                             return
                         batch = await self.repository.claim_next(datetime.now(timezone.utc))
                         if batch is None:
+                            # 持有提交锁时清除队列任务引用，让下一次提交能启动队列。
                             self._task = None
                             return
                 except Exception:

@@ -25,6 +25,7 @@ class DailyMaintenance:
                 previous = datetime.fromisoformat(self.marker.read_text(encoding="ascii"))
             except FileNotFoundError:
                 previous = None
+            # 未到期只读时间标记即可返回，避免提前查询数据库或遍历证据文件。
             if previous is not None and current - utc(previous) < timedelta(days=1):
                 return False
             await self.archive.execute(now=current)

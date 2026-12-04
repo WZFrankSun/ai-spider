@@ -102,6 +102,7 @@ class SqlAlchemyScanBatchRepository:
             return self._batch(row)
 
     async def record_product_result(self, task_id: str, item: ScanBatchItem) -> None:
+        # 锁定批次后在同一事务写入明细和汇总，避免并发完成或重复回调造成计数偏差。
         async with self.session_factory() as session, session.begin():
             row = await session.get(ScanBatchModel, task_id, with_for_update=True)
             if row is None or row.status != "running":
